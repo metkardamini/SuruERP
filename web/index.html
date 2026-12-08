@@ -449,6 +449,8 @@ function showPage(p) {
       if(p==='customers')sbReload('customers');
       else if(p==='sups')sbReload('suppliers');
       else if(p==='adminhub'){sbReload('companySettings');sbReload('stagesMaster');}
+      else if(p==='partmaster'){sbReload('partMaster');sbReload('bomEntries');sbReload('routings');}
+      else if(p==='drawings')sbReload('drawings');
     }
   }catch(e){}
   // If real showPage not loaded yet, queue it
@@ -4461,7 +4463,7 @@ var invPeriod='month', invTab='fg';
 
 // ── PERSISTENCE ──
 var PERSIST_KEY='suru_erp_v1';
-var BUILD_VERSION='v37'; // bump with every new file. From v36 a new version NO LONGER resets saved data.
+var BUILD_VERSION='v38'; // bump with every new file. From v36 a new version NO LONGER resets saved data.
 
 // ── SUPABASE (Phase 2) ──
 // Public project URL + publishable key: safe in the page; every table is protected by row-level security.
@@ -4497,6 +4499,73 @@ async function sbLoadStaffAndPerms(){
 // is refused by the database (version check) and the latest data is reloaded instead of overwritten.
 function sbNum(v){if(v===''||v==null)return null;var n=parseFloat(String(v).replace(/,/g,''));return isNaN(n)?null:n;}
 function sbNumStr(v){return v==null?'':Number(v).toLocaleString('en-IN');}
+function sbNumPlain(v){return v==null?'':String(v);}
+
+// ── ID POOLS (v38) ── a few IDs per prefix are reserved on the server ahead of time, so screens that
+// create records synchronously get a real ID at once and two users can never be handed the same one.
+var SB_ID_POOL={},SB_ID_PREFIXES=['PT','BOM','RTG','DWG'];
+async function sbFillIdPool(prefix,n){
+  var r=await sb.rpc('reserve_ids',{p_prefix:prefix,p_count:n||20});
+  if(r.error)throw r.error;
+  SB_ID_POOL[prefix]=(SB_ID_POOL[prefix]||[]).concat(r.data||[]);
+}
+function takeId(prefix){
+  var pool=SB_ID_POOL[prefix]||(SB_ID_POOL[prefix]=[]);
+  if(pool.length<8&&sb&&currentUser&&!pool._filling){
+    pool._filling=true;
+    sbFillIdPool(prefix,20).catch(function(e){console.warn('ID pool refill failed: '+sbErrText(e));}).then(function(){(SB_ID_POOL[prefix]||{})._filling=false;});
+  }
+  if(pool.length)return pool.shift();
+  // Offline / pool empty: a unique local ID; it is still a valid key and never collides.
+  return prefix+'-L'+Date.now().toString(36).toUpperCase()+Math.floor(Math.random()*1296).toString(36).toUpperCase();
+}
+
+// ── FILES IN STORAGE (v38) ── every attachment in the ERP is an object holding a dataUrl. On save it is
+// uploaded once to the private erp-files bucket and only its path is stored; on load a signed link is put
+// back into dataUrl, so every existing screen that opens or previews a file keeps working unchanged.
+function sbIsFileObj(o){return o&&typeof o==='object'&&!Array.isArray(o)&&typeof o.dataUrl==='string';}
+function sbStripFiles(row){
+  return JSON.parse(JSON.stringify(row,function(k,v){
+    if(sbIsFileObj(v)&&v.path){var c={};Object.keys(v).forEach(function(x){if(x!=='dataUrl')c[x]=v[x];});return c;}
+    return v;
+  }));
+}
+function sbWalkFiles(node,fn,seen){
+  seen=seen||new Set();
+  if(!node||typeof node!=='object'||seen.has(node))return;
+  seen.add(node);
+  if(sbIsFileObj(node)||(node.path&&node.dataUrl===undefined&&(node.fileName||node.name)&&!Array.isArray(node)))fn(node);
+  Object.keys(node).forEach(function(k){sbWalkFiles(node[k],fn,seen);});
+}
+function sbDataUrlToBlob(u){
+  var m=/^data:([^;,]*)(;base64)?,(.*)$/s.exec(u);if(!m)return null;
+  var bin=m[2]?atob(m[3]):decodeURIComponent(m[3]);var a=new Uint8Array(bin.length);
+  for(var i=0;i<bin.length;i++)a[i]=bin.charCodeAt(i);
+  return new Blob([a],{type:m[1]||'application/octet-stream'});
+}
+async function sbUploadFiles(cfg,row){
+  var todo=[];
+  sbWalkFiles(row,function(f){if(!f.path&&typeof f.dataUrl==='string'&&f.dataUrl.indexOf('data:')===0)todo.push(f);});
+  for(var i=0;i<todo.length;i++){
+    var f=todo[i],blob=sbDataUrlToBlob(f.dataUrl);if(!blob)continue;
+    var nm=String(f.fileName||f.name||'file').replace(/[^A-Za-z0-9._-]+/g,'_').slice(-80);
+    var path=cfg.table+'/'+String(row[cfg.key]).replace(/[^A-Za-z0-9._-]+/g,'_')+'/'+Date.now()+'-'+Math.floor(Math.random()*1e6)+'-'+nm;
+    var up=await sb.storage.from('erp-files').upload(path,blob,{contentType:blob.type,upsert:false});
+    if(up.error)throw up.error;
+    f.path=path;
+  }
+  return todo.length>0;
+}
+async function sbSignFiles(rows){
+  var files=[];
+  sbWalkFiles(rows,function(f){if(f.path)files.push(f);});
+  for(var i=0;i<files.length;i+=100){
+    var chunk=files.slice(i,i+100);
+    var r=await sb.storage.from('erp-files').createSignedUrls(chunk.map(function(f){return f.path;}),86400);
+    if(r.error){console.warn('Could not sign file links: '+sbErrText(r.error));continue;}
+    (r.data||[]).forEach(function(x,j){if(x&&x.signedUrl)chunk[j].dataUrl=x.signedUrl;});
+  }
+}
 var SB_SYNC={
   customers:{table:'customers',key:'id',label:'customer',
     get:function(){return customers;},set:function(v){customers=v;},
@@ -4515,6 +4584,21 @@ var SB_SYNC={
   stagesMaster:{table:'stages_master',key:'id',label:'stage',order:'sort_order',
     get:function(){return stagesMaster;},set:function(v){stagesMaster=v;},
     cols:{id:'id',name:'name',category:'category',canQCAfter:'can_qc_after'}},
+  // v38: master data 2. Files inside these records go to Storage on save (see sbUploadFiles).
+  partMaster:{table:'products',key:'id',label:'product',sortBy:['created_at',false],
+    get:function(){return partMaster;},set:function(v){partMaster=v;},
+    cols:{id:'id',partNo:'part_no',name:'name',mat:'material',type:'type',uom:'uom',weight:'weight',hsn:'hsn',cdwg:'customer_drawing_no',sdwg:'suru_drawing_no',hasDwg:'has_drawing',hasBOM:'has_bom',routingId:'routing_id',status:'status',aliases:'aliases',dims:'dims',documents:'documents',history:'history'},
+    toDb:{weight:sbNum,hasDwg:function(v){return !!v;},hasBOM:function(v){return !!v;}},fromDb:{weight:sbNumPlain}},
+  bomEntries:{table:'bom_entries',key:'id',label:'BOM',sortBy:['created_at',true],
+    get:function(){return bomEntries;},set:function(v){bomEntries=v;},
+    cols:{id:'id',partNo:'part_no',name:'name',desc:'description',partType:'part_type',baseMat:'base_material',revision:'revision',wastagePct:'wastage_pct',rmSupply:'rm_supply',vendor:'vendor',rate:'rate',route:'route',components:'components',consumables:'consumables',materials:'materials',dimensions:'dimensions',revisionHistory:'revision_history'},
+    toDb:{rate:sbNum,wastagePct:sbNum},fromDb:{rate:function(v){return v==null?0:Number(v);},wastagePct:function(v){return v==null?0:Number(v);}}},
+  routings:{table:'routings',key:'id',label:'routing',sortBy:['created_at',false],
+    get:function(){return routings;},set:function(v){routings=v;},
+    cols:{id:'id',productCode:'product_code',productName:'product_name',version:'route_version',status:'status',stages:'stages',notes:'notes'}},
+  drawings:{table:'drawings',key:'id',label:'drawing',sortBy:['created_at',true],
+    get:function(){return drawings;},set:function(v){drawings=v;},
+    cols:{id:'id',item:'item',order:'order_id',type:'type',revision:'revision',cust:'customer_ref',suru:'suru_ref'}},
   companySettings:{table:'company_settings',key:'id',label:'company settings',noDelete:true,
     get:function(){var r={id:1};Object.keys(companySettings).forEach(function(k){r[k]=companySettings[k];});return [r];},
     set:function(rows){if(rows[0]){var r=rows[0];delete r.id;Object.assign(companySettings,r);}},
@@ -4522,6 +4606,7 @@ var SB_SYNC={
 };
 var SB_STATE={};Object.keys(SB_SYNC).forEach(function(k){SB_STATE[k]={ready:false,snap:{},ver:{},busy:false,again:false};});
 function sbRowToDb(cfg,row,idx){
+  row=sbStripFiles(row);
   var o={},extra={};
   Object.keys(row).forEach(function(k){
     if(k.charAt(0)==='_'||(cfg.omit&&cfg.omit.indexOf(k)>=0))return;
@@ -4542,11 +4627,14 @@ async function sbLoadTable(name){
   var cfg=SB_SYNC[name],st=SB_STATE[name];
   if(cfg.enabled&&!cfg.enabled()){st.ready=false;return;}
   var q=sb.from(cfg.table).select('*');
-  if(cfg.order)q=q.order(cfg.order);else q=q.order(cfg.key);
+  if(cfg.order)q=q.order(cfg.order);
+  else if(cfg.sortBy)q=q.order(cfg.sortBy[0],{ascending:cfg.sortBy[1]}).order(cfg.key,{ascending:cfg.sortBy[1]});
+  else q=q.order(cfg.key);
   var r=await q;
   if(r.error)throw r.error;
   st.snap={};st.ver={};
   cfg.set(r.data.map(function(x){return sbRowFromDb(cfg,x);}));
+  await sbSignFiles(cfg.get());
   // Snapshot what the app holds after loading, so the first save() sends nothing.
   r.data.forEach(function(x){st.ver[x[cfg.key]]=x.version;});
   cfg.get().forEach(function(row,i){st.snap[row[cfg.key]]=JSON.stringify(sbRowToDb(cfg,row,i));});
@@ -4554,8 +4642,10 @@ async function sbLoadTable(name){
 }
 async function sbLoadMaster(){
   // Order matters: suppliers before their bank details.
-  var names=['companySettings','customers','suppliers','supplierBank','stagesMaster'];
+  var names=['companySettings','customers','suppliers','supplierBank','stagesMaster','partMaster','bomEntries','routings','drawings'];
   for(var i=0;i<names.length;i++)await sbLoadTable(names[i]);
+  SB_ID_POOL={};
+  await Promise.all(SB_ID_PREFIXES.map(function(p){return sbFillIdPool(p,20);}));
 }
 function sbAfterReload(name){
   try{
@@ -4563,10 +4653,19 @@ function sbAfterReload(name){
     if(name==='suppliers'||name==='supplierBank'){if(qid('sup-list'))renderSups();popSups();}
     if(name==='stagesMaster'&&qid('stages-admin-list'))renderStagesAdmin();
     if(name==='companySettings')applyBranding();
+    if(name==='partMaster'&&qid('pm-cnt'))renderProductMaster();
+    if(name==='drawings'&&qid('dw-tb'))renderDwgs();
   }catch(e){console.warn('Refresh after reload failed: '+e.message);}
 }
-async function sbReload(name){
-  try{await sbLoadTable(name);if(name==='suppliers')await sbLoadTable('supplierBank');sbAfterReload(name);}
+async function sbReload(name,afterRefusal){
+  try{
+    var st=SB_STATE[name==='suppliers'?'suppliers':name];
+    // After the server refused a change, reload as-is: saving first would just repeat the refused change.
+    if(afterRefusal){await sbLoadTable(name);if(name==='suppliers')await sbLoadTable('supplierBank');sbAfterReload(name);return;}
+    for(var w=0;w<50&&st&&st.busy;w++)await new Promise(function(r){setTimeout(r,100);});
+    await sbSyncTable(name);
+    for(var w2=0;w2<50&&st&&st.busy;w2++)await new Promise(function(r){setTimeout(r,100);});
+    await sbLoadTable(name);if(name==='suppliers')await sbLoadTable('supplierBank');sbAfterReload(name);}
   catch(e){console.warn('Reload '+name+' failed: '+sbErrText(e));}
 }
 async function sbSyncTable(name){
@@ -4583,6 +4682,7 @@ async function sbSyncTable(name){
       seen[id]=true;
       var db=sbRowToDb(cfg,row,i),js=JSON.stringify(db);
       if(st.snap[id]===js)continue;
+      if(await sbUploadFiles(cfg,row)){db=sbRowToDb(cfg,row,i);js=JSON.stringify(db);}
       var r;
       if(!(id in st.snap)){
         r=await sb.from(cfg.table).insert(db).select(cfg.key+',version');
@@ -4612,14 +4712,14 @@ async function sbSyncTable(name){
     else if(code==='23503')toast('This '+cfg.label+' is still used elsewhere, so it cannot be removed.','warn');
     else if(code==='23505')toast('A '+cfg.label+' with these details already exists. Your change was not saved.','warn');
     else toast('Could not save '+cfg.label+' to the server: '+sbErrText(problem)+'. It will retry on the next save.','warn');
-    if(code&&code!=='FETCH_ERROR'&&!/fetch|network/i.test(problem.message||''))await sbReload(name==='supplierBank'?'suppliers':name);
+    if(code&&code!=='FETCH_ERROR'&&!/fetch|network/i.test(problem.message||''))await sbReload(name==='supplierBank'?'suppliers':name,true);
     return;
   }
   if(st.again){st.again=false;sbSyncTable(name);}
 }
 function sbSyncAll(){
   if(!sb||!currentUser||!navigator.onLine)return;
-  ['companySettings','customers','stagesMaster'].forEach(function(n){sbSyncTable(n);});
+  ['companySettings','customers','stagesMaster','partMaster','bomEntries','routings','drawings'].forEach(function(n){sbSyncTable(n);});
   // Bank rows reference the supplier row, so they are written after the suppliers.
   sbSyncTable('suppliers').then(function(){return sbSyncTable('supplierBank');});
 }
@@ -4633,15 +4733,14 @@ function save(){
     var payload={
       buildVersion:BUILD_VERSION,
       POS:POS,orders:orders,rmOrders:rmOrders,stockItems:stockItems,
-      inventory:inventory,drawings:drawings,bomEntries:bomEntries,
-      partMaster:partMaster,
-      routings:routings,rejectedItems:rejectedItems,
+      inventory:inventory,
+      rejectedItems:rejectedItems,
       fgBatches:fgBatches,tools:tools,dispatchQueues:dispatchQueues,
       actLog:actLog,
       companySettings:companySettings,batchCounters:batchCounters,
       productProcessHistory:productProcessHistory,
-      rmC:rmC,bomC:bomC,stockItemC:stockItemC,dwgC:dwgC,
-      dqC:dqC,routingC:routingC,invC:invC,
+      rmC:rmC,stockItemC:stockItemC,
+      dqC:dqC,invC:invC,
       fgBatchC:fgBatchC,toolC:toolC,toolMoveC:toolMoveC,rejectedItemC:rejectedItemC
     };
     localStorage.setItem(PERSIST_KEY,JSON.stringify(payload));
@@ -4665,7 +4764,7 @@ function repairDuplicatePartMasterIds(){
       var oldId=p.id;
       var maxNum=partMaster.reduce(function(m,x){var n=parseInt(String(x.id||'').replace('PT-',''),10);return isNaN(n)?m:Math.max(m,n);},0);
       partC=Math.max(partC,maxNum+1);
-      p.id='PT-'+String(partC++).padStart(4,'0');
+      p.id=takeId('PT');
       fixed.push({partNo:p.partNo,oldId:oldId,newId:p.id});
     }
     seen[p.id]=true;
@@ -4682,11 +4781,7 @@ function loadSaved(){
     // From v36 a new build NEVER wipes saved data (that reset would destroy live data once it is shared).
     // Staff, PINs and role permissions are no longer read from the browser: they come from Supabase.
     if(d.stockItems&&d.stockItems.length>0)stockItems=d.stockItems;
-    if(d.partMaster&&d.partMaster.length>0)partMaster=d.partMaster;
     repairDuplicatePartMasterIds();
-    if(d.routings)routings=d.routings;
-    if(d.drawings)drawings=d.drawings;
-    if(d.bomEntries)bomEntries=d.bomEntries;
     if(d.companySettings)companySettings=Object.assign(companySettings,d.companySettings);
     if(d.stockItemC!=null)stockItemC=d.stockItemC;
     if(d.dwgC!=null)dwgC=d.dwgC;
@@ -8204,7 +8299,7 @@ function subStage(){
     if(!compFg){
       compFg={id:'INV-'+String(invC++).padStart(4,'0'),partNo:normCode(o.customerItemNo),loc:'',name:o.desc,mat:'',uom:o.unit,min:0,max:0,type:'fg',openingStock:0,allocated:0,movements:[],batches:[]};
       inventory.push(compFg);
-      if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(o.customerItemNo);}))partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(o.customerItemNo),name:o.desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
+      if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(o.customerItemNo);}))partMaster.unshift({id:takeId('PT'),partNo:normCode(o.customerItemNo),name:o.desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
     }
     // BR-BATCH-001/006: this component order already has its own batchId from creation — record it as a
     // real batch, not just a plain movement, so it can be traced and FIFO-consumed like any other FG batch.
@@ -8806,7 +8901,7 @@ function confirmReadyToShipSimple(){
     if(!fgItemMain){
       fgItemMain={id:'INV-'+String(invC++).padStart(4,'0'),partNo:normCode(effectiveItemCode),loc:'',name:o.desc,mat:'',uom:o.unit,min:0,max:0,type:'fg',openingStock:0,movements:[]};
       inventory.push(fgItemMain);
-      if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(effectiveItemCode);}))partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(effectiveItemCode),name:o.desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
+      if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(effectiveItemCode);}))partMaster.unshift({id:takeId('PT'),partNo:normCode(effectiveItemCode),name:o.desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
     }
     fgItemMain.movements.push({
       date:today(), type:'receipt', qty:approvedQty, rem:'Manufactured for order '+o.id+(surplusQty>0?' — '+customerQty+' for this order, '+surplusQty+' surplus to stock':(shortfallQty>0?' — '+approvedQty+' of '+poQty+' needed; remainder in a follow-up batch':'')),
@@ -8865,7 +8960,7 @@ function confirmReadyToShip(){
     if(!fgItemMain){
       fgItemMain={id:'INV-'+String(invC++).padStart(4,'0'),partNo:normCode(effectiveItemCode),loc:'',name:o.desc,mat:'',uom:o.unit,min:0,max:0,type:'fg',openingStock:0,movements:[]};
       inventory.push(fgItemMain);
-      if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(effectiveItemCode);}))partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(effectiveItemCode),name:o.desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
+      if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(effectiveItemCode);}))partMaster.unshift({id:takeId('PT'),partNo:normCode(effectiveItemCode),name:o.desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
     }
     var fiStageMain=o.stages.find(function(s){return s.name==='Final inspection';});
     fgItemMain.movements.push({
@@ -8888,7 +8983,7 @@ function confirmReadyToShip(){
     if(!fgItem){
       fgItem={id:'INV-'+String(invC++).padStart(4,'0'),partNo:normCode(effectiveItemCode),loc:'',name:o.desc,mat:'',uom:o.unit,min:0,max:0,type:'fg',openingStock:0,movements:[]};
       inventory.push(fgItem);
-      if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(effectiveItemCode);}))partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(effectiveItemCode),name:o.desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
+      if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(effectiveItemCode);}))partMaster.unshift({id:takeId('PT'),partNo:normCode(effectiveItemCode),name:o.desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
     }
     var fiStage=o.stages.find(function(s){return s.name==='Final inspection';});
     fgItem.movements.push({
@@ -10699,7 +10794,7 @@ function subBOM(){
       bomEntries[idx]=Object.assign(bomEntries[idx],data);
     }
   } else {
-    data.id='BOM-'+String(bomC++).padStart(3,'0');
+    data.id=takeId('BOM');
     data.revision='REV.01';
     data.revisionHistory=[];
     bomEntries.push(data);
@@ -10713,7 +10808,7 @@ function subBOM(){
     // products that genuinely had one.
     var existingPm=partMaster.find(function(p){return normCode(p.partNo)===normCode(pn);});
     if(!existingPm){
-      partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(pn),name:data.name||desc,mat:data.baseMat||'',cdwg:'',sdwg:'',hasDwg:!!bomDrawingFile,hasBOM:true});
+      partMaster.unshift({id:takeId('PT'),partNo:normCode(pn),name:data.name||desc,mat:data.baseMat||'',cdwg:'',sdwg:'',hasDwg:!!bomDrawingFile,hasBOM:true});
     } else {
       existingPm.hasBOM=true;
       if(bomDrawingFile)existingPm.hasDwg=true;
@@ -10758,7 +10853,7 @@ function syncBomDrawingToRegister(data){
     existing.revision=data.revision||existing.revision||'REV.01';
   } else {
     drawings.push({
-      id:'DWG-'+String(dwgC++).padStart(3,'0'),
+      id:takeId('DWG'),
       item:data.partNo, cust:'', suru:data.partNo,
       type:data.partType==='assembly'?'ga':'part', order:'', file:data.drawing,
       revision:data.revision||'REV.01'
@@ -10994,7 +11089,7 @@ function subInv(){
     qcQueuedAt:needsTest?new Date().toISOString():null,
     movements:[]
   });
-  if(!partMaster.find(function(p){return normCode(p.partNo)===pn;}))partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:pn,name:nm,mat:val('ii-mat'),cdwg:'',sdwg:'',hsn:hsn,hasDwg:false,hasBOM:false});
+  if(!partMaster.find(function(p){return normCode(p.partNo)===pn;}))partMaster.unshift({id:takeId('PT'),partNo:pn,name:nm,mat:val('ii-mat'),cdwg:'',sdwg:'',hsn:hsn,hasDwg:false,hasBOM:false});
   closeM('m-inv');
   renderInvRM();
   renderRMStock();
@@ -11040,7 +11135,7 @@ function subIssue(){
   else toast(qty+' '+item.uom+' issued from '+item.partNo+'.','ok');
 }
 function handleImport(input){var file=input.files[0];if(!file)return;var reader=new FileReader();reader.onload=function(e){try{var lines=e.target.result.split(/\r?\n/).filter(function(l){return l.trim();});var rows=lines.slice(1).map(function(l){return l.split(',').map(function(c){return c.replace(/^"|"$/g,'').trim();});}).filter(function(r){return r.length>=2&&r[1];});importData=rows.map(function(r){return{loc:r[0]||'',partNo:r[1]||'',name:r[2]||'',mat:r[3]||'',uom:r[4]||'Nos',min:parseInt(r[5])||0,max:parseInt(r[6])||0,open:parseInt(r[7])||0,receipt:parseInt(r[8])||0,issue:parseInt(r[9])||0};});qid('imp-lbl').textContent=importData.length+' items found. Preview:';qid('imp-tb').innerHTML='<table class="tbl"><thead><tr><th>Location</th><th>Part No.</th><th>Part Name</th><th>Grade</th><th>UOM</th><th>Min</th><th>Max</th></tr></thead><tbody>'+importData.slice(0,5).map(function(r){return '<tr><td style="font-size:11px">'+r.loc+'</td><td class="mono" style="font-size:11px">'+r.partNo+'</td><td style="font-size:11px">'+r.name+'</td><td style="font-size:11px">'+r.mat+'</td><td style="font-size:11px">'+r.uom+'</td><td style="font-size:11px">'+r.min+'</td><td style="font-size:11px">'+r.max+'</td></tr>';}).join('')+'</tbody></table>';qid('imp-preview').style.display='block';qid('imp-uz').className='uz ok';qid('imp-uz').innerHTML='✓ '+file.name+' — '+importData.length+' items ready';}catch(e){toast('Error reading file. Use CSV format.','warn');}};reader.readAsText(file);}
-function confirmImport(){var added=0,skipped=0;importData.forEach(function(r){if(!r.partNo)return;if(stockItems.find(function(i){return normCode(i.partNo)===normCode(r.partNo)&&i.grade===r.mat;})){skipped++;return;}var item={id:'STK-'+String(stockItemC++).padStart(4,'0'),rack:(r.loc||'')[0]||'',partNo:r.partNo,loc:r.loc,name:r.name,grade:r.mat,uom:r.uom,min:r.min,max:r.max,openingStock:r.open,movements:[]};if(r.receipt>0)item.movements.push({date:today(),type:'receipt',qty:r.receipt,rem:'Imported'});if(r.issue>0)item.movements.push({date:today(),type:'issue',qty:r.issue,rem:'Imported'});stockItems.push(item);if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(r.partNo);}))partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:r.partNo,name:r.name,mat:r.mat,cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});added++;});closeM('m-import');renderInvRM();renderRMStock();renderInvLandingCounts();toast(added+' items imported'+(skipped?' ('+skipped+' skipped)':'.')+'.','ok');}
+function confirmImport(){var added=0,skipped=0;importData.forEach(function(r){if(!r.partNo)return;if(stockItems.find(function(i){return normCode(i.partNo)===normCode(r.partNo)&&i.grade===r.mat;})){skipped++;return;}var item={id:'STK-'+String(stockItemC++).padStart(4,'0'),rack:(r.loc||'')[0]||'',partNo:r.partNo,loc:r.loc,name:r.name,grade:r.mat,uom:r.uom,min:r.min,max:r.max,openingStock:r.open,movements:[]};if(r.receipt>0)item.movements.push({date:today(),type:'receipt',qty:r.receipt,rem:'Imported'});if(r.issue>0)item.movements.push({date:today(),type:'issue',qty:r.issue,rem:'Imported'});stockItems.push(item);if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(r.partNo);}))partMaster.unshift({id:takeId('PT'),partNo:r.partNo,name:r.name,mat:r.mat,cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});added++;});closeM('m-import');renderInvRM();renderRMStock();renderInvLandingCounts();toast(added+' items imported'+(skipped?' ('+skipped+' skipped)':'.')+'.','ok');}
 
 // ── PART MASTER ──
 var pmModalState={editId:null,aliases:[],drawing:null,documents:[]};
@@ -11227,7 +11322,7 @@ function subProduct(){
     toast('Product updated.','ok');
     renderProductMaster();
   }else{
-    var newId='PT-'+String(partC++).padStart(4,'0');
+    var newId=takeId('PT');
     partMaster.unshift({id:newId,partNo:code,name:name,type:type,mat:val('pm-mat'),uom:val('pm-uom')||'Nos',hsn:hsn,weight:val('pm-weight'),dims:dims,sdwg:val('pm-sdwg'),cdwg:val('pm-cdwg'),aliases:pmModalState.aliases.filter(function(a){return a.customerId;}),drawing:pmModalState.drawing,hasDwg:true,hasBOM:false,documents:pmModalState.documents,routingId:null,status:'active',history:[{at:now,by:'Admin',action:'Created'}],createdAt:now,createdBy:'Admin'});
     toast('Product added — now add its Bill of Material.','ok');
     renderProductMaster();
@@ -11818,7 +11913,7 @@ function renderVJRFileStatus(itemCode){
 function ensurePartMasterEntryForVJR(itemCode){
   var pmEntry=partMaster.find(function(p){return normCode(p.partNo)===normCode(itemCode);});
   if(!pmEntry){
-    pmEntry={id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(itemCode),name:itemCode,type:'single',mat:'',uom:'Nos',weight:'',dims:{},sdwg:'',cdwg:'',hsn:'',aliases:[],drawing:null,hasDwg:false,hasBOM:false,documents:[],routingId:null,status:'active',history:[{at:new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),by:'System',action:'Auto-created from job work order screen'}],createdAt:null,createdBy:'System'};
+    pmEntry={id:takeId('PT'),partNo:normCode(itemCode),name:itemCode,type:'single',mat:'',uom:'Nos',weight:'',dims:{},sdwg:'',cdwg:'',hsn:'',aliases:[],drawing:null,hasDwg:false,hasBOM:false,documents:[],routingId:null,status:'active',history:[{at:new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),by:'System',action:'Auto-created from job work order screen'}],createdAt:null,createdBy:'System'};
     partMaster.unshift(pmEntry);
   }
   return pmEntry;
@@ -12193,7 +12288,7 @@ function sendJobWorkPO(){
 
 // ── DRAWINGS ──
 function openDwg(){['di','dc','ds','dlo'].forEach(function(id){setVal(id,'');});qid('dt').value='part';['dcf','dsf'].forEach(function(id){qid(id).className='uz';qid(id).innerHTML='<i class="ti ti-upload"></i> Upload';});qid('dwe').classList.remove('show');openM('m-dwg');}
-function subDwg(){var it=val('di'),cd=val('dc'),sd=val('ds');var e=qid('dwe');if(!it||!cd||!sd){e.textContent='Fill required fields.';e.classList.add('show');return;}e.classList.remove('show');drawings.push({id:'DWG-'+String(dwgC++).padStart(3,'0'),item:it,cust:cd,suru:sd,type:qid('dt').value,order:val('dlo')});closeM('m-dwg');renderDwgs();toast('Drawing registered.','ok');}
+function subDwg(){var it=val('di'),cd=val('dc'),sd=val('ds');var e=qid('dwe');if(!it||!cd||!sd){e.textContent='Fill required fields.';e.classList.add('show');return;}e.classList.remove('show');drawings.push({id:takeId('DWG'),item:it,cust:cd,suru:sd,type:qid('dt').value,order:val('dlo')});closeM('m-dwg');renderDwgs();toast('Drawing registered.','ok');}
 function renderDwgs(){
   var q=(qid('dwg-q')?val('dwg-q'):'').toLowerCase();
   if(q)pgState['dwgs']=1;
@@ -13847,7 +13942,7 @@ function finalizeFgAdd(rawPn,pn,desc,qty,fgItem){
   if(!fgItem){
     fgItem={id:'INV-'+String(invC++).padStart(4,'0'),partNo:pn,loc:bin,name:desc,mat:'',uom:'Nos',min:0,max:0,type:'fg',openingStock:0,movements:[]};
     inventory.unshift(fgItem);
-    if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(pn);}))partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(pn),name:desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
+    if(!partMaster.find(function(p){return normCode(p.partNo)===normCode(pn);}))partMaster.unshift({id:takeId('PT'),partNo:normCode(pn),name:desc,mat:'',cdwg:'',sdwg:'',hasDwg:false,hasBOM:false});
   } else if(bin&&!fgItem.loc){
     fgItem.loc=bin; // fill in bin/location if the existing item didn't have one yet
   }
@@ -17238,7 +17333,7 @@ function subRouting(){
     // Get version number
     var prevVersions = routings.filter(function(r){return normCode(r.productCode)===normCode(code);});
     var version = prevVersions.length+1;
-    var newR = {id:'RTG-'+String(routingC++).padStart(4,'0'),productCode:code,productName:prodName,version:version,status:'active',stages:JSON.parse(JSON.stringify(rtgModalState.stages)),notes:val('rtg-notes'),lockedAt:null,lockedBy:null,createdAt:now,createdBy:'Admin'};
+    var newR = {id:takeId('RTG'),productCode:code,productName:prodName,version:version,status:'active',stages:JSON.parse(JSON.stringify(rtgModalState.stages)),notes:val('rtg-notes'),lockedAt:null,lockedBy:null,createdAt:now,createdBy:'Admin'};
     routings.unshift(newR);
     // Link to product master — BR-RTG-002
     if(prod){prod.routingId=newR.id;}
@@ -17246,7 +17341,7 @@ function subRouting(){
       // Auto-create minimal product master entry if not exists
       var existing=partMaster.find(function(p){return normCode(p.partNo)===normCode(code);});
       if(!existing){
-        partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(code),name:prodName||code,type:'single',mat:'',uom:'Nos',weight:'',dims:{},sdwg:'',cdwg:'',hsn:'',aliases:[],drawing:null,hasDwg:false,hasBOM:false,documents:[],routingId:newR.id,status:'active',history:[],createdAt:'',createdBy:'System'});
+        partMaster.unshift({id:takeId('PT'),partNo:normCode(code),name:prodName||code,type:'single',mat:'',uom:'Nos',weight:'',dims:{},sdwg:'',cdwg:'',hsn:'',aliases:[],drawing:null,hasDwg:false,hasBOM:false,documents:[],routingId:newR.id,status:'active',history:[],createdAt:'',createdBy:'System'});
       } else {
         existing.routingId=newR.id;
       }
@@ -17271,6 +17366,7 @@ function subRouting(){
       if(item2b)runAssemblyAvailabilityCheckPreOrder(item2b);
     },200);
   }
+  save(); // v38: persist the routing immediately
 }
 
 function lockRouting(id){
@@ -18177,7 +18273,7 @@ function createOrderFromAcceptance(po, item, stages, mfgType, vendor, retDate, e
   if(item.itemCode){
     var pmExist=partMaster.find(function(p){return normCode(p.partNo)===normCode(item.itemCode);});
     if(!pmExist){
-      partMaster.unshift({id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(item.itemCode),name:item.mat||item.desc||item.itemCode,type:'single',mat:'',uom:item.unit||'Nos',weight:'',dims:{},sdwg:'',cdwg:'',hsn:'',aliases:[{customerId:po.customerId||'',aliasName:item.mat||'',custDrawingNo:''}],drawing:null,hasDwg:false,hasBOM:false,documents:[],routingId:null,status:'active',history:[{at:new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),by:'System',action:'Auto-created from PO acceptance'}],createdAt:null,createdBy:'System'});
+      partMaster.unshift({id:takeId('PT'),partNo:normCode(item.itemCode),name:item.mat||item.desc||item.itemCode,type:'single',mat:'',uom:item.unit||'Nos',weight:'',dims:{},sdwg:'',cdwg:'',hsn:'',aliases:[{customerId:po.customerId||'',aliasName:item.mat||'',custDrawingNo:''}],drawing:null,hasDwg:false,hasBOM:false,documents:[],routingId:null,status:'active',history:[{at:new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),by:'System',action:'Auto-created from PO acceptance'}],createdAt:null,createdBy:'System'});
     }
   }
   // Issue #9: stages picked during acceptance previously only lived on this one order — Product
@@ -18193,7 +18289,7 @@ function createOrderFromAcceptance(po, item, stages, mfgType, vendor, retDate, e
       var routeProd=partMaster.find(function(p){return normCode(p.partNo)===routeCode;});
       var routeNow=new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});
       var routeStages=stages.map(function(s,i){return {seq:i+1,stageId:s.stageId,stageName:s.stageName,type:mfgType==='outsourced'?'outsourced':'inhouse',vendorId:vendor||'',estimatedDays:1,responsibleRole:'',hasQCAfter:!!s.hasQCAfter};});
-      var newRoute={id:'RTG-'+String(routingC++).padStart(4,'0'),productCode:routeCode,productName:routeProd?routeProd.name:(item.mat||item.desc||''),version:1,status:'active',stages:routeStages,notes:'Auto-created from PO acceptance',lockedAt:null,lockedBy:null,createdAt:routeNow,createdBy:'System'};
+      var newRoute={id:takeId('RTG'),productCode:routeCode,productName:routeProd?routeProd.name:(item.mat||item.desc||''),version:1,status:'active',stages:routeStages,notes:'Auto-created from PO acceptance',lockedAt:null,lockedBy:null,createdAt:routeNow,createdBy:'System'};
       routings.unshift(newRoute);
       if(routeProd)routeProd.routingId=newRoute.id;
     }
@@ -18629,7 +18725,7 @@ function ensureAssemblyMasterOnFile(itemCode,name,components){
   if(!itemCode)return;
   var pm=partMaster.find(function(p){return normCode(p.partNo)===normCode(itemCode);});
   if(!pm){
-    pm={id:'PT-'+String(partC++).padStart(4,'0'),partNo:normCode(itemCode),name:name||itemCode,type:'assembly',mat:'',uom:'Nos',weight:'',dims:{},sdwg:'',cdwg:'',aliases:[],drawing:null,hasDwg:false,hasBOM:true,documents:[],routingId:null,status:'active',history:[{at:new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),by:getCurrentUserName(),action:'Auto-created — declared Assembly at PO acceptance'}],createdAt:null,createdBy:getCurrentUserName()};
+    pm={id:takeId('PT'),partNo:normCode(itemCode),name:name||itemCode,type:'assembly',mat:'',uom:'Nos',weight:'',dims:{},sdwg:'',cdwg:'',aliases:[],drawing:null,hasDwg:false,hasBOM:true,documents:[],routingId:null,status:'active',history:[{at:new Date().toLocaleString('en-IN',{day:'2-digit',month:'short',year:'numeric'}),by:getCurrentUserName(),action:'Auto-created — declared Assembly at PO acceptance'}],createdAt:null,createdBy:getCurrentUserName()};
     partMaster.unshift(pm);
   } else if(pm.type!=='assembly'){
     // Fix 13's auto-created acceptance-time stub hardcodes type:'single' regardless of what was
@@ -18641,7 +18737,7 @@ function ensureAssemblyMasterOnFile(itemCode,name,components){
   var existingBomEntry=bomEntries.find(function(b){return normCode(b.partNo)===normCode(itemCode);});
   if(!existingBomEntry){
     bomEntries.push({
-      id:'BOM-'+String(bomC++).padStart(3,'0'),
+      id:takeId('BOM'),
       partNo:itemCode,name:name||itemCode,baseMat:'',desc:name||itemCode,dimensions:'',rate:0,drawing:null,wastagePct:0,
       route:'inhouse',vendor:'',rmSupply:'',partType:'assembly',
       materials:[],components:(components||[]).map(function(c){return Object.assign({},c);}),consumables:[],

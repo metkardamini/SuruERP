@@ -42,7 +42,12 @@
         var p = x.split('|'); return { id: 'STG-' + String(i + 1).padStart(3, '0'), name: p[0], category: p[1], can_qc_after: true, sort_order: i + 1, extra: {}, version: 1 };
       }),
       company_settings: [{ id: 1, name: 'Suru Industries', short_name: 'S', tagline: 'Precision Manufacturing', address: 'Malegaon MIDC, Sinnar', brand_color: '#F5C518', extra: {}, version: 1 }],
-      counters: { CUS: 2, SUP: 2, STG: 12 },
+      products: [1, 2, 3].map(function (i) {
+        return { id: 'PT-000' + i, part_no: 'DEMO-PRD-00' + i, code_norm: 'demoprd00' + i, name: 'Demo Product ' + i, material: i === 2 ? 'EN8' : 'SS316', type: 'single', uom: 'Nos', status: 'active',
+          has_drawing: false, has_bom: false, aliases: [], dims: {}, documents: [], history: [], extra: {}, version: 1, created_at: '2026-11-16T05:25:10Z' };
+      }),
+      bom_entries: [], routings: [], drawings: [], files: {},
+      counters: { CUS: 2, SUP: 2, STG: 12, PT: 3, BOM: 0, RTG: 0, DWG: 0 },
       nextSt: 5,
       calls: []
     };
@@ -72,8 +77,13 @@
     customers: function (db) { return can(db, 'poinbox') || can(db, 'adminhub'); },
     suppliers: function (db) { var u = me(db); return u && (u.role === 'admin' || u.role === 'purchase'); },
     supplier_bank_details: function (db) { var u = me(db); return u && (u.role === 'admin' || u.role === 'purchase'); },
-    stages_master: function (db) { return can(db, 'productdata'); }
+    stages_master: function (db) { return can(db, 'productdata'); },
+    products: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); },
+    bom_entries: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); },
+    routings: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); },
+    drawings: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); }
   };
+  function normCode(x) { if (!x) return ''; return String(x).trim().toLowerCase().replace(/[\s\-_]+/g, '').replace(/^0+/, '') || '0'; }
   var READ = { supplier_bank_details: WRITE.supplier_bank_details };
   var KEY = { supplier_bank_details: 'supplier_id', role_permissions: null };
   function query(table) {
@@ -109,7 +119,13 @@
       if (t.some(function (r) { return r[key] === q.payload[key]; })) return Promise.resolve(err('duplicate key value', '23505'));
       if (q.table === 'supplier_bank_details' && !db.suppliers.some(function (x) { return x.id === q.payload.supplier_id; }))
         return Promise.resolve(err('violates foreign key constraint', '23503'));
-      var nr = Object.assign({ version: 1 }, q.payload); nr.version = 1; t.push(nr); saveDb(db); return ok([pub(nr)]);
+      if (q.table === 'products') {
+        var cn = normCode(q.payload.part_no);
+        if (t.some(function (r) { return r.code_norm === cn; })) return Promise.resolve(err('duplicate key value violates unique constraint "products_code_norm_key"', '23505'));
+      }
+      var nr = Object.assign({ version: 1 }, q.payload); nr.version = 1; nr.created_at = new Date().toISOString();
+      if (q.table === 'products') nr.code_norm = normCode(nr.part_no);
+      t.push(nr); saveDb(db); return ok([pub(nr)]);
     }
     if (q.op === 'update') {
       if (!w) return ok([]);
@@ -153,6 +169,11 @@
       var pad = { CUS: 3, SUP: 3, STG: 3 }[args.p_prefix] || 4;
       return ok(args.p_prefix + '-' + String(db.counters[args.p_prefix]).padStart(pad, '0'));
     }
+    if (name === 'reserve_ids') {
+      var pads = { PT: 4, BOM: 3, RTG: 4, DWG: 3 }, out = [];
+      for (var k = 0; k < args.p_count; k++) { db.counters[args.p_prefix] = (db.counters[args.p_prefix] || 0) + 1; out.push(args.p_prefix + '-' + String(db.counters[args.p_prefix]).padStart(pads[args.p_prefix] || 4, '0')); }
+      saveDb(db); return ok(out);
+    }
     if (name === 'create_staff') {
       if (!can(db, 'adminhub')) return Promise.resolve(err('Only Admin can add staff'));
       var id = 'ST-' + String(db.nextSt++).padStart(3, '0');
@@ -173,5 +194,18 @@
     getSession: function () { var s = localStorage.getItem(SESSION_KEY); return ok({ session: s ? JSON.parse(s) : null }); },
     signOut: function () { localStorage.removeItem(SESSION_KEY); return ok(null); }
   };
-  window.supabase = { createClient: function () { return { auth: auth, rpc: rpc, from: query }; } };
+  var storage = { from: function () { return {
+    upload: function (path, blob) {
+      return new Promise(function (res) {
+        var db = load(); if (!me(db)) return res(err('not allowed', '42501'));
+        var fr = new FileReader(); fr.onload = function () { var d2 = load(); d2.files[path] = fr.result; d2.calls.push({ upload: path }); saveDb(d2); res({ data: { path: path }, error: null }); };
+        fr.readAsDataURL(blob);
+      });
+    },
+    createSignedUrls: function (paths) {
+      var db = load(); if (!me(db)) return Promise.resolve(err('not allowed', '42501'));
+      return ok(paths.map(function (p) { return { path: p, signedUrl: db.files[p] ? 'https://signed.example/' + encodeURIComponent(p) + '#' + db.files[p].length : null }; }));
+    }
+  }; } };
+  window.supabase = { createClient: function () { return { auth: auth, rpc: rpc, from: query, storage: storage }; } };
 })();
