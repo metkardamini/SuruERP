@@ -47,7 +47,15 @@
           has_drawing: false, has_bom: false, aliases: [], dims: {}, documents: [], history: [], extra: {}, version: 1, created_at: '2026-11-16T05:25:10Z' };
       }),
       bom_entries: [], routings: [], drawings: [], files: {},
-      counters: { CUS: 2, SUP: 2, STG: 12, PT: 3, BOM: 0, RTG: 0, DWG: 0 },
+      purchase_orders: [
+        { id: 'PO-0001', po_no: 'DEMO-PO-001', customer_id: 'CUS-001', customer_name: 'Demo Customer 1', po_date: '2026-11-16', due_date: '2026-12-15', plant_no: null, source: 'manual', status: 'pending', is_re_received: false, re_received_from_id: null, extra: {}, version: 1, created_at: '2026-11-16T05:25:10.001Z' },
+        { id: 'PO-0002', po_no: 'DEMO-PO-002', customer_id: 'CUS-002', customer_name: 'Demo Customer 2', po_date: '2026-11-16', due_date: '2026-12-31', plant_no: null, source: 'manual', status: 'pending', is_re_received: false, re_received_from_id: null, extra: {}, version: 1, created_at: '2026-11-16T05:25:10.002Z' }
+      ],
+      po_items: [['POI-0001','PO-0001',1,'DEMO-PRD-001','SS316',10,'2026-12-15'],['POI-0002','PO-0001',2,'DEMO-PRD-002','EN8',5,'2026-12-15'],['POI-0003','PO-0002',1,'DEMO-PRD-003','SS316',20,'2026-12-31']].map(function (a, i) {
+        return { id: a[0], po_id: a[1], line_no: a[2], item_code: a[3], code_norm: normCode(a[3]), material: a[4], description: 'Demo Product ' + a[3].slice(-1), qty: a[5], unit: 'Nos', value: null, delivery_date: a[6], status: 'pending', qty_dispatched: 0, order_id: null,
+          extra: { price: 0, drawingRef: '', partialDispatch: false, ppcSt: null, oid: null }, version: 1, created_at: '2026-11-16T05:25:11.00' + i + 'Z' };
+      }),
+      counters: { CUS: 2, SUP: 2, STG: 12, PT: 3, BOM: 0, RTG: 0, DWG: 0, PO: 2, POI: 3 },
       nextSt: 5,
       calls: []
     };
@@ -81,16 +89,19 @@
     products: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); },
     bom_entries: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); },
     routings: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); },
-    drawings: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); }
+    drawings: function (db) { return can(db, 'productdata') || can(db, 'poinbox'); },
+    purchase_orders: function (db) { var u = me(db); return can(db, 'poinbox') || can(db, 'prodqueue') || (u && u.role === 'dispatch'); },
+    po_items: function (db) { var u = me(db); return can(db, 'poinbox') || can(db, 'prodqueue') || (u && u.role === 'dispatch'); }
   };
   function normCode(x) { if (!x) return ''; return String(x).trim().toLowerCase().replace(/[\s\-_]+/g, '').replace(/^0+/, '') || '0'; }
-  var READ = { supplier_bank_details: WRITE.supplier_bank_details };
+  function poRead(db) { var u = me(db); return can(db, 'poinbox') || can(db, 'proddash') || can(db, 'prodqueue') || (u && u.role === 'dispatch'); }
+  var READ = { supplier_bank_details: WRITE.supplier_bank_details, purchase_orders: poRead, po_items: poRead };
   var KEY = { supplier_bank_details: 'supplier_id', role_permissions: null };
   function query(table) {
     var q = { table: table, filters: [], op: 'select', payload: null };
     var api = {
       select: function () { return api; },
-      order: function (c) { q.order = c; return api; },
+      order: function (c, o) { (q.orders = q.orders || []).push([c, !o || o.ascending !== false]); return api; },
       eq: function (c, v) { q.filters.push([c, v]); return api; },
       insert: function (p) { q.op = 'insert'; q.payload = p; return api; },
       update: function (p) { q.op = 'update'; q.payload = p; return api; },
@@ -110,7 +121,10 @@
     if (q.op === 'select') {
       if (READ[q.table] && !READ[q.table](db)) return ok([]);
       var rows = t.filter(match).map(pub);
-      if (q.order) rows.sort(function (a, b) { return a[q.order] > b[q.order] ? 1 : -1; });
+      if (q.orders) rows.sort(function (a, b) {
+        for (var i = 0; i < q.orders.length; i++) { var c = q.orders[i][0], up = q.orders[i][1];
+          if (a[c] === b[c]) continue; var r = (a[c] == null ? -1 : b[c] == null ? 1 : (a[c] > b[c] ? 1 : -1)); return up ? r : -r; }
+        return 0; });
       return ok(rows);
     }
     if (q.op === 'insert') {
@@ -119,12 +133,17 @@
       if (t.some(function (r) { return r[key] === q.payload[key]; })) return Promise.resolve(err('duplicate key value', '23505'));
       if (q.table === 'supplier_bank_details' && !db.suppliers.some(function (x) { return x.id === q.payload.supplier_id; }))
         return Promise.resolve(err('violates foreign key constraint', '23503'));
+      if (q.table === 'po_items' && !db.purchase_orders.some(function (x) { return x.id === q.payload.po_id; }))
+        return Promise.resolve(err('insert or update on table "po_items" violates foreign key constraint', '23503'));
+      if (q.table === 'purchase_orders' && q.payload.customer_id && !db.customers.some(function (x) { return x.id === q.payload.customer_id; }))
+        return Promise.resolve(err('insert or update on table "purchase_orders" violates foreign key constraint', '23503'));
       if (q.table === 'products') {
         var cn = normCode(q.payload.part_no);
         if (t.some(function (r) { return r.code_norm === cn; })) return Promise.resolve(err('duplicate key value violates unique constraint "products_code_norm_key"', '23505'));
       }
       var nr = Object.assign({ version: 1 }, q.payload); nr.version = 1; nr.created_at = new Date().toISOString();
       if (q.table === 'products') nr.code_norm = normCode(nr.part_no);
+      if (q.table === 'po_items') nr.code_norm = normCode(nr.item_code);
       t.push(nr); saveDb(db); return ok([pub(nr)]);
     }
     if (q.op === 'update') {
@@ -139,7 +158,9 @@
     }
     if (q.op === 'delete') {
       if (!w) return ok([]);
-      var gone = t.filter(match); db[q.table] = t.filter(function (r) { return !match(r); }); saveDb(db); return ok(gone.map(pub));
+      var gone = t.filter(match); db[q.table] = t.filter(function (r) { return !match(r); });
+      if (q.table === 'purchase_orders') { var ids = gone.map(function (g) { return g.id; }); db.po_items = db.po_items.filter(function (r) { return ids.indexOf(r.po_id) < 0; }); }
+      saveDb(db); return ok(gone.map(pub));
     }
     if (q.op === 'upsert') {
       if (!w) return Promise.resolve(err('new row violates row-level security policy', '42501'));

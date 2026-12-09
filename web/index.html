@@ -4463,7 +4463,7 @@ var invPeriod='month', invTab='fg';
 
 // ── PERSISTENCE ──
 var PERSIST_KEY='suru_erp_v1';
-var BUILD_VERSION='v38'; // bump with every new file. From v36 a new version NO LONGER resets saved data.
+var BUILD_VERSION='v39'; // bump with every new file. From v36 a new version NO LONGER resets saved data.
 
 // ── SUPABASE (Phase 2) ──
 // Public project URL + publishable key: safe in the page; every table is protected by row-level security.
@@ -4500,10 +4500,11 @@ async function sbLoadStaffAndPerms(){
 function sbNum(v){if(v===''||v==null)return null;var n=parseFloat(String(v).replace(/,/g,''));return isNaN(n)?null:n;}
 function sbNumStr(v){return v==null?'':Number(v).toLocaleString('en-IN');}
 function sbNumPlain(v){return v==null?'':String(v);}
+function sbBlankNull(v){return (v===''||v==null)?null:v;}
 
 // ── ID POOLS (v38) ── a few IDs per prefix are reserved on the server ahead of time, so screens that
 // create records synchronously get a real ID at once and two users can never be handed the same one.
-var SB_ID_POOL={},SB_ID_PREFIXES=['PT','BOM','RTG','DWG'];
+var SB_ID_POOL={},SB_ID_PREFIXES=['PT','BOM','RTG','DWG','PO','POI'];
 async function sbFillIdPool(prefix,n){
   var r=await sb.rpc('reserve_ids',{p_prefix:prefix,p_count:n||20});
   if(r.error)throw r.error;
@@ -4599,6 +4600,25 @@ var SB_SYNC={
   drawings:{table:'drawings',key:'id',label:'drawing',sortBy:['created_at',true],
     get:function(){return drawings;},set:function(v){drawings=v;},
     cols:{id:'id',item:'item',order:'order_id',type:'type',revision:'revision',cust:'customer_ref',suru:'suru_ref'}},
+  // v39: Sale Orders. A PO and its lines live together in POS; on the server they are two tables.
+  purchaseOrders:{table:'purchase_orders',key:'id',label:'sale order',sortBy:['created_at',false],children:['poItems'],
+    get:function(){return POS.map(function(p){var o={};Object.keys(p).forEach(function(k){if(k!=='items')o[k]=p[k];});return o;});},
+    set:function(rows){var old={};POS.forEach(function(p){old[p.id]=p.items||[];});
+      POS=rows.map(function(p){p.items=old[p.id]||[];p.dueFmt=p.due||'Not specified';return p;});},
+    cols:{id:'id',poNo:'po_no',customerId:'customer_id',customer:'customer_name',poDate:'po_date',due:'due_date',plantNo:'plant_no',source:'source',isReReceived:'is_re_received',reReceivedFromId:'re_received_from_id'},
+    toDb:{customerId:sbBlankNull,poDate:sbBlankNull,due:sbBlankNull,plantNo:sbBlankNull,isReReceived:function(v){return !!v;},reReceivedFromId:sbBlankNull},
+    fromDb:{isReReceived:function(v){return !!v;},reReceivedFromId:function(v){return v||null;}},
+    omit:['dueFmt']},
+  poItems:{table:'po_items',key:'id',label:'sale order line',sortBy:['created_at',true],deleteMayBeGone:true,
+    get:function(){var out=[];POS.forEach(function(p){(p.items||[]).forEach(function(it){var o={poId:p.id};Object.keys(it).forEach(function(k){o[k]=it[k];});out.push(o);});});return out;},
+    set:function(rows){var by={};rows.forEach(function(r){var pid=r.poId;delete r.poId;
+        if(r.dispatched==='')r.dispatched=0;if(r.oid===undefined)r.oid=null;if(r.ppcSt===undefined)r.ppcSt=null;
+        if(r.price===undefined)r.price=0;if(r.drawingRef===undefined)r.drawingRef='';if(r.partialDispatch===undefined)r.partialDispatch=false;
+        if(!r.mat)r.mat=r.desc||'';(by[pid]=by[pid]||[]).push(r);});
+      POS.forEach(function(p){p.items=by[p.id]||[];});},
+    cols:{id:'id',poId:'po_id',lineNo:'line_no',itemCode:'item_code',mat:'material',desc:'description',qty:'qty',unit:'unit',val:'value',delivDate:'delivery_date',st:'status',dispatched:'qty_dispatched'},
+    toDb:{lineNo:function(v){var n=parseInt(v,10);return isNaN(n)?null:n;},qty:function(v){return sbNum(v)||0;},val:sbNum,delivDate:sbBlankNull,dispatched:function(v){return sbNum(v)||0;}},
+    fromDb:{lineNo:sbNumPlain,qty:function(v){return v==null?0:Number(v);},val:function(v){return v==null?'\u2014':String(v);},dispatched:function(v){return v==null?0:Number(v);}}},
   companySettings:{table:'company_settings',key:'id',label:'company settings',noDelete:true,
     get:function(){var r={id:1};Object.keys(companySettings).forEach(function(k){r[k]=companySettings[k];});return [r];},
     set:function(rows){if(rows[0]){var r=rows[0];delete r.id;Object.assign(companySettings,r);}},
@@ -4642,7 +4662,7 @@ async function sbLoadTable(name){
 }
 async function sbLoadMaster(){
   // Order matters: suppliers before their bank details.
-  var names=['companySettings','customers','suppliers','supplierBank','stagesMaster','partMaster','bomEntries','routings','drawings'];
+  var names=['companySettings','customers','suppliers','supplierBank','stagesMaster','partMaster','bomEntries','routings','drawings','purchaseOrders','poItems'];
   for(var i=0;i<names.length;i++)await sbLoadTable(names[i]);
   SB_ID_POOL={};
   await Promise.all(SB_ID_PREFIXES.map(function(p){return sbFillIdPool(p,20);}));
@@ -4655,17 +4675,19 @@ function sbAfterReload(name){
     if(name==='companySettings')applyBranding();
     if(name==='partMaster'&&qid('pm-cnt'))renderProductMaster();
     if(name==='drawings'&&qid('dw-tb'))renderDwgs();
+    if(name==='purchaseOrders'){if(qid('inbox-main-body'))renderInbox();renderHome();updBadge();}
   }catch(e){console.warn('Refresh after reload failed: '+e.message);}
 }
 async function sbReload(name,afterRefusal){
   try{
     var st=SB_STATE[name==='suppliers'?'suppliers':name];
     // After the server refused a change, reload as-is: saving first would just repeat the refused change.
-    if(afterRefusal){await sbLoadTable(name);if(name==='suppliers')await sbLoadTable('supplierBank');sbAfterReload(name);return;}
+    var kids=(SB_SYNC[name]&&SB_SYNC[name].children)||[];
+    if(afterRefusal){await sbLoadTable(name);if(name==='suppliers')await sbLoadTable('supplierBank');for(var k=0;k<kids.length;k++)await sbLoadTable(kids[k]);sbAfterReload(name);return;}
     for(var w=0;w<50&&st&&st.busy;w++)await new Promise(function(r){setTimeout(r,100);});
     await sbSyncTable(name);
     for(var w2=0;w2<50&&st&&st.busy;w2++)await new Promise(function(r){setTimeout(r,100);});
-    await sbLoadTable(name);if(name==='suppliers')await sbLoadTable('supplierBank');sbAfterReload(name);}
+    await sbLoadTable(name);if(name==='suppliers')await sbLoadTable('supplierBank');for(var k2=0;k2<kids.length;k2++)await sbLoadTable(kids[k2]);sbAfterReload(name);}
   catch(e){console.warn('Reload '+name+' failed: '+sbErrText(e));}
 }
 async function sbSyncTable(name){
@@ -4699,7 +4721,7 @@ async function sbSyncTable(name){
       for(var j=0;j<gone.length;j++){
         var d=await sb.from(cfg.table).delete().eq(cfg.key,gone[j]).select(cfg.key);
         if(d.error){problem=d.error;break;}
-        if(!d.data||!d.data.length){problem={code:'42501',message:'not allowed'};break;}
+        if((!d.data||!d.data.length)&&!cfg.deleteMayBeGone){problem={code:'42501',message:'not allowed'};break;}
         delete st.snap[gone[j]];delete st.ver[gone[j]];
       }
     }
@@ -4712,7 +4734,7 @@ async function sbSyncTable(name){
     else if(code==='23503')toast('This '+cfg.label+' is still used elsewhere, so it cannot be removed.','warn');
     else if(code==='23505')toast('A '+cfg.label+' with these details already exists. Your change was not saved.','warn');
     else toast('Could not save '+cfg.label+' to the server: '+sbErrText(problem)+'. It will retry on the next save.','warn');
-    if(code&&code!=='FETCH_ERROR'&&!/fetch|network/i.test(problem.message||''))await sbReload(name==='supplierBank'?'suppliers':name,true);
+    if(code&&code!=='FETCH_ERROR'&&!/fetch|network/i.test(problem.message||''))await sbReload(name==='supplierBank'?'suppliers':(name==='poItems'?'purchaseOrders':name),true);
     return;
   }
   if(st.again){st.again=false;sbSyncTable(name);}
@@ -4722,6 +4744,8 @@ function sbSyncAll(){
   ['companySettings','customers','stagesMaster','partMaster','bomEntries','routings','drawings'].forEach(function(n){sbSyncTable(n);});
   // Bank rows reference the supplier row, so they are written after the suppliers.
   sbSyncTable('suppliers').then(function(){return sbSyncTable('supplierBank');});
+  // Lines reference their PO, so the PO header goes first.
+  sbSyncTable('purchaseOrders').then(function(){return sbSyncTable('poItems');});
 }
 async function sbNextId(prefix){
   var r=await sb.rpc('next_id',{p_prefix:prefix});
@@ -12960,7 +12984,7 @@ function goUS3(){
       var isPD=qid('ex-pd-'+i)?qid('ex-pd-'+i).checked:false;
       if(desc){
         items.push({
-          id:'i'+Date.now()+i,
+          id:takeId('POI'),
           lineNo:qid('ex-ln-'+i)?qid('ex-ln-'+i).value.trim():String(i+1),
           itemCode:ic||'',
           mat:desc,desc:desc,
@@ -13008,7 +13032,7 @@ function checkPODuplicate(poNo){
 }
 function confirmPO(){
   if(!exPO)return;
-  var newPoId='po'+Date.now();
+  var newPoId=takeId('PO');
   var existing=checkPODuplicate(exPO.poNumber);
   POS.unshift({
     id:newPoId,
@@ -13062,7 +13086,7 @@ function subManual(){
       var isPD=qid('mn-pd-'+i)?qid('mn-pd-'+i).checked:false;
       if(desc){
         items.push({
-          id:'i'+Date.now()+i,
+          id:takeId('POI'),
           lineNo:qid('mn-ln-'+i)?qid('mn-ln-'+i).value.trim():String(i+1),
           itemCode:ic||'',
           mat:desc,desc:desc,
@@ -13080,7 +13104,7 @@ function subManual(){
   if(!items.length){e.textContent='Add at least one line item.';e.classList.add('show');return;}
   var missingCodeLines=items.filter(function(it){return !it.itemCode;}).map(function(it,idx){return it.lineNo||String(idx+1);});
   if(missingCodeLines.length){e.textContent='Item code is required for line item'+(missingCodeLines.length>1?'s':'')+': '+missingCodeLines.join(', ')+'.';e.classList.add('show');return;}
-  var newPoId='po'+Date.now();
+  var newPoId=takeId('PO');
   POS.unshift({
     id:newPoId,
     customerId:cusId,customer:cus?cus.name:cusId,
