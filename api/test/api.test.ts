@@ -16,7 +16,7 @@ describe('public (login screen)', () => {
   it('A1 health check answers', async () => { expect((await request(app).get('/api/health')).body.ok).toBe(true); });
   it('A2 login directory lists only active staff', async () => {
     const r = await request(app).get('/api/public/login-directory');
-    expect(r.status).toBe(200); expect(r.body.map((s: any) => s.id)).toEqual(['ST-001', 'ST-003']);
+    expect(r.status).toBe(200); expect(r.body.map((s: any) => s.id)).toEqual(['ST-001', 'ST-003', 'ST-004']);
   });
   it('A3 branding comes back in app shape', async () => {
     expect((await request(app).get('/api/public/branding')).body).toMatchObject({ name: 'Suru Industries', brandColor: '#F5C518' });

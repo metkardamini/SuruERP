@@ -13,10 +13,11 @@ def jwt(sub):
     return b({'alg': 'HS256', 'typ': 'JWT'}) + '.' + b({'sub': sub, 'role': 'authenticated', 'exp': int(time.time()) + 3600, 'aud': 'authenticated'}) + '.sig'
 PINS = {'st-001': '1111', 'st-003': '3333'}
 
+subprocess.run(['pkill', '-f', 'serve-fake'], check=False); subprocess.run(['pkill', '-f', 'vite preview'], check=False); time.sleep(1)  # leftovers from an earlier run
 env = dict(os.environ, ALLOWED_ORIGINS='http://localhost:4173', PORT='8787')
-api = subprocess.Popen(['npx', 'tsx', 'test/serve-fake.ts'], cwd=os.path.join(ROOT, 'api'), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+api = subprocess.Popen(['npx', 'tsx', 'test/serve-fake.ts'], cwd=os.path.join(ROOT, 'api'), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
 subprocess.run(['npx', 'vite', 'build'], cwd=os.path.join(ROOT, 'app'), env=dict(os.environ, VITE_API_URL='http://localhost:8787'), check=True, capture_output=True)
-web = subprocess.Popen(['npx', 'vite', 'preview', '--port', '4173', '--strictPort'], cwd=os.path.join(ROOT, 'app'), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT)
+web = subprocess.Popen(['npx', 'vite', 'preview', '--port', '4173', '--strictPort'], cwd=os.path.join(ROOT, 'app'), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
 time.sleep(3)
 errors = []
 try:
@@ -69,7 +70,9 @@ try:
         check('R11 typing a blocked page address shows "not available"', 'Not available' in pg.inner_text('.content-wrap'))
         b.close()
 finally:
-    api.terminate(); web.terminate()
+    for proc in (api, web):
+        try: os.killpg(proc.pid, 15)
+        except ProcessLookupError: pass
 # The browser logs every refused request (the wrong PIN and the bad GST above are refused on purpose).
 env = [e for e in errors if 'ERR_TUNNEL' in e or 'ERR_FAILED' in e]  # font/icon CDNs blocked on the test machine only
 errors = [e for e in errors if e not in env]

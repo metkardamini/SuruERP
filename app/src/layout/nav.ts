@@ -29,16 +29,22 @@ export const NAV: NavGroup[] = [
     { path: '/rework', label: 'Rework', icon: 'ti-flask', area: 'qc' },
   ] },
   { key: 'admin', title: 'Admin', items: [
-    { path: '/admin', label: 'Admin', icon: 'ti-layout-grid', area: 'adminhub' },
-    { path: '/organization', label: 'Organization Profile', icon: 'ti-building', area: 'adminhub' },
-    { path: '/operations', label: 'Operation Master', icon: 'ti-list-check', area: 'adminhub' },
-    { path: '/roles', label: 'Roles & Permissions', icon: 'ti-shield-lock', area: 'adminhub' },
+    { path: '/admin', label: 'Admin', icon: 'ti-layout-grid', area: 'adminhub', ready: true },
+    { path: '/organization', label: 'Organization Profile', icon: 'ti-building', area: 'adminhub', ready: true },
+    { path: '/operations', label: 'Operation Master', icon: 'ti-list-check', area: 'adminhub', ready: true },
+    { path: '/roles', label: 'Roles & Permissions', icon: 'ti-shield-lock', area: 'adminhub', ready: true },
   ] },
   { key: 'history', title: 'History', items: [
     { path: '/history', label: 'Sale Order History', icon: 'ti-history', area: 'history' },
     { path: '/inspection-history', label: 'Inspection History', icon: 'ti-clipboard-check', area: 'history' },
     { path: '/failure-insights', label: 'Failure Insights', icon: 'ti-chart-bar', area: 'failinsights' },
   ] },
+];
+
+// Pages opened from the Admin hub tiles (not in the sidebar), with the area that opens them.
+export const HUB_PAGES: NavItem[] = [
+  { path: '/staff', label: 'Staff Master', icon: 'ti-id-badge-2', area: 'adminhub', ready: true },
+  { path: '/vendors', label: 'Vendor management', icon: 'ti-building-factory-2', area: 'adminhub', ready: true },
 ];
 
 export const ROLE_LABEL: Record<string, string> = { admin: 'Admin', staff: 'Production', store: 'Store', qi: 'QC Engineer', prodmgr: 'Prod. Manager', ppc: 'PPC', purchase: 'Purchase', dispatch: 'Dispatch' };

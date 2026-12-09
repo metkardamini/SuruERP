@@ -2,13 +2,22 @@ import type { ReactElement } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
 import { AppShell } from './layout/AppShell';
-import { NAV } from './layout/nav';
+import { HUB_PAGES, NAV } from './layout/nav';
 import { Login } from './pages/Login';
 import { Home } from './pages/Home';
 import { Customers } from './pages/Customers';
 import { ComingSoon } from './pages/ComingSoon';
+import { AdminHub } from './pages/admin/AdminHub';
+import { StaffMaster } from './pages/admin/StaffMaster';
+import { Vendors } from './pages/admin/Vendors';
+import { OperationMaster } from './pages/admin/OperationMaster';
+import { OrganizationProfile } from './pages/admin/OrganizationProfile';
+import { RolesPermissions } from './pages/admin/RolesPermissions';
 
-const READY: Record<string, ReactElement> = { '/': <Home />, '/customers': <Customers /> };
+const READY: Record<string, ReactElement> = {
+  '/': <Home />, '/customers': <Customers />, '/admin': <AdminHub />, '/staff': <StaffMaster />, '/vendors': <Vendors />,
+  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />,
+};
 
 export function App() {
   const { me, loading, can } = useAuth();
@@ -18,7 +27,7 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route element={<AppShell />}>
-          {NAV.flatMap((g) => g.items).map((i) => (
+          {[...NAV.flatMap((g) => g.items), ...HUB_PAGES].map((i) => (
             <Route key={i.path} path={i.path} element={i.area && !can(i.area) ? <ComingSoon title="Not available for your role" /> : READY[i.path] ?? <ComingSoon title={i.label} />} />
           ))}
           <Route path="*" element={<ComingSoon title="Page not found" />} />

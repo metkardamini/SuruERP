@@ -14,5 +14,15 @@ export function fromDb(err: PgError, what = 'record'): ApiError {
   if (code === '23505') return new ApiError(409, 'duplicate', `A ${what} with these details already exists.`);
   if (code === '23503') return new ApiError(409, 'in_use', `This ${what} is linked to other records, so it cannot be changed this way.`);
   if (code === 'PGRST301' || /JWT/i.test(msg)) return new ApiError(401, 'signed_out', 'Your session has ended. Please sign in again.');
+  // Business refusals raised by database functions: "CODE: plain message", or a plain sentence.
+  if (code === 'P0001') {
+    const m = /^([A-Z_]+):\s*(.*)$/s.exec(msg);
+    if (m) {
+      const [, c, text] = m;
+      const status = c === 'NOT_ALLOWED' ? 403 : c === 'NOT_FOUND' ? 404 : c === 'INVALID' || c.startsWith('NO_') || c === 'QTY_MISMATCH' ? 400 : 409;
+      return new ApiError(status, c.toLowerCase(), text);
+    }
+    return new ApiError(/^only /i.test(msg) ? 403 : 400, /^only /i.test(msg) ? 'forbidden' : 'refused', msg.charAt(0).toUpperCase() + msg.slice(1));
+  }
   return new ApiError(500, 'db_error', msg);
 }

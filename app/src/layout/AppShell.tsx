@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
+import { useQuery } from '@tanstack/react-query';
 import { useAuth } from '../auth/AuthContext';
 import { api } from '../lib/api';
 import { applyAccentColor, type Branding } from '../lib/branding';
-import { NAV, ROLE_LABEL } from './nav';
+import { HUB_PAGES, NAV, ROLE_LABEL } from './nav';
 
 const greetWord = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 
@@ -13,14 +14,16 @@ export function AppShell() {
   const { me, can, signOut } = useAuth();
   const loc = useLocation();
   const nav = useNavigate();
-  const [brand, setBrand] = useState<Branding | null>(null);
+  const brandQ = useQuery({ queryKey: ['branding'], queryFn: () => api<Branding>('/public/branding'), staleTime: 5 * 60_000 });
+  const brand = brandQ.data ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
   const [now, setNow] = useState(new Date());
   const groups = useMemo(() => NAV.map((g) => ({ ...g, items: g.items.filter((i) => !i.area || can(i.area)) })).filter((g) => g.items.length), [can]);
-  const activeGroup = groups.find((g) => g.items.some((i) => (i.path === '/' ? loc.pathname === '/' : loc.pathname.startsWith(i.path))))?.key;
+  const onHubPage = HUB_PAGES.some((h) => loc.pathname.startsWith(h.path));
+  const activeGroup = onHubPage ? 'admin' : groups.find((g) => g.items.some((i) => (i.path === '/' ? loc.pathname === '/' : loc.pathname.startsWith(i.path))))?.key;
   const [open, setOpen] = useState<Record<string, boolean>>({});
   useEffect(() => { if (activeGroup) setOpen((o) => ({ ...o, [activeGroup]: true })); }, [activeGroup]);
-  useEffect(() => { api<Branding>('/public/branding').then((b) => { setBrand(b); applyAccentColor(b.brandColor); }).catch(() => {}); }, []);
+  useEffect(() => { if (brand) { applyAccentColor(brand.brandColor); document.title = `${brand.name} ERP`; } }, [brand]);
   useEffect(() => { const t = setInterval(() => setNow(new Date()), 60000); return () => clearInterval(t); }, []);
   if (!me) return null;
 
@@ -103,8 +106,11 @@ export function AppShell() {
 }
 
 function Item({ i }: { i: { path: string; label: string; icon: string; ready?: boolean } }) {
+  // Staff Master and Vendors open from the Admin hub, so "Admin" stays highlighted on them.
+  const loc = useLocation();
+  const viaHub = i.path === '/admin' && HUB_PAGES.some((h) => loc.pathname.startsWith(h.path));
   return (
-    <NavLink to={i.path} end={i.path === '/'} className={({ isActive }) => 'nav' + (isActive ? ' active' : '')}>
+    <NavLink to={i.path} end={i.path === '/'} className={({ isActive }) => 'nav' + (isActive || viaHub ? ' active' : '')}>
       <i className={'ti ' + i.icon} /> {i.label}{!i.ready && <span className="soon">soon</span>}
     </NavLink>
   );

@@ -4,3 +4,4 @@ a.nav{text-decoration:none}
 .splash{display:flex;align-items:center;justify-content:center;height:100vh;background:#1C1C1E;color:#888;font-size:13px}
 .cus-card{background:var(--surface);border:1px solid var(--border-strong);border-radius:11px;padding:.85rem 1rem;margin-bottom:.6rem}
 .fg.bad input,.fg.bad textarea{border-color:var(--danger)}
+.rp-table th{word-break:normal;overflow-wrap:normal;hyphens:none;min-width:84px}

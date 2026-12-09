@@ -7,6 +7,7 @@ import { requireStaff } from './lib/auth.js';
 import { publicRoutes } from './routes/public.js';
 import { meRoutes } from './routes/me.js';
 import { customerRoutes } from './routes/customers.js';
+import { companyRoutes, permissionRoutes, stageRoutes, staffRoutes, supplierRoutes } from './routes/admin.js';
 
 export function buildApp() {
   const app = express();
@@ -19,6 +20,11 @@ export function buildApp() {
   app.use('/api', requireStaff);
   app.use('/api/me', meRoutes);
   app.use('/api/customers', customerRoutes);
+  app.use('/api/staff', staffRoutes);
+  app.use('/api/suppliers', supplierRoutes);
+  app.use('/api/stages', stageRoutes);
+  app.use('/api/company', companyRoutes);
+  app.use('/api/permissions', permissionRoutes);
 
   app.use((_req, _res, next) => next(new ApiError(404, 'not_found', 'No such API route.')));
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
