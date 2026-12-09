@@ -1,0 +1,18 @@
+# Node API (Render Blueprint). After the first deploy, set ALLOWED_ORIGINS to the Netlify site address.
+services:
+  - type: web
+    name: suru-erp-api
+    runtime: node
+    rootDir: api
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+      - key: SUPABASE_URL
+        value: https://hjqgqevhqabpljbapzdw.supabase.co
+      - key: SUPABASE_PUBLISHABLE_KEY
+        value: sb_publishable_tIoEi1-J-qpSCJeHeBJvzA_A3I1UT0B
+      - key: ALLOWED_ORIGINS
+        sync: false

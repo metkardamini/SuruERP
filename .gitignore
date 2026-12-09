@@ -1,11 +1,15 @@
 # Secrets - never commit
 .env
 .env.*
+!.env.example
 supabase/.temp/
 supabase/.branches/
 
-# Local test output
+# Build output and dependencies
 node_modules/
+dist/
+
+# Local test output
 test-results/
 playwright-report/
 __pycache__/

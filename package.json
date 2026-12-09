@@ -1,0 +1,13 @@
+{
+  "name": "suru-erp",
+  "private": true,
+  "description": "Suru ERP: React front end (app), Node API (api), Supabase database (supabase)",
+  "workspaces": ["api", "app"],
+  "scripts": {
+    "dev:api": "npm run dev -w api",
+    "dev:app": "npm run dev -w app",
+    "build": "npm run build -w api && npm run build -w app",
+    "test": "npm test -w api && npm test -w app",
+    "typecheck": "npm run typecheck -w api && npm run typecheck -w app"
+  }
+}

@@ -2,7 +2,26 @@
 
 Manufacturing ERP for Suru Industries (precision job shop, Malegaon MIDC, Sinnar, Nashik), built by Daivo Solutions.
 
-Phase 2 moves the ERP from browser `localStorage` to a shared **Supabase** backend. Go-live: **1 Dec 2026**.
+**Stack (decided 9 Dec 2026):** React + TypeScript front end (`app/`, hosted on Netlify), Node + TypeScript API
+(`api/`, hosted on Render), Supabase Postgres database (`supabase/`). The single-file ERP in `web/` (build v39) is the
+reference being rebuilt screen by screen; it uses the same database, so both can run side by side during the move.
+
+### How the pieces talk
+- The browser signs in with Supabase Auth (staff ID + 4-digit PIN) and sends its token to the API on every call.
+- The API runs every database call **as that user** (no admin key), so the row-level security rules in
+  `supabase/migrations/005_security_rules.sql` stay the final guard. Business steps that must happen together
+  (e.g. accepting a PO line and creating its order) will be database functions the API calls.
+- Errors come back as `{ error: { code, message, field } }` in plain language: `stale` (409, someone else saved first),
+  `forbidden` (403), `duplicate` (409), `invalid` (400, with the field).
+
+### Run locally
+```
+npm install
+npm run dev:api        # API on http://localhost:8787
+npm run dev:app        # React on http://localhost:5173 (calls /api through the dev proxy)
+npm test               # API tests (vitest)
+python3 tests/react/test_shell_customers.py   # browser test of the React app against the API
+```
 
 ## Repository layout
 
@@ -11,7 +30,9 @@ Phase 2 moves the ERP from browser `localStorage` to a shared **Supabase** backe
 | `supabase/migrations/` | Every database change, in order. Applied to the live project; never edit an applied file, add a new one. |
 | `supabase/tests/` | SQL checks run after each database change. They roll back everything they touch. |
 | `supabase/functions/` | Edge Functions (logins, AI PO parsing). Added from 17 Nov. |
-| `web/` | The ERP itself (`index.html`), deployed by Netlify. Currently the 28 Sep baseline (BUILD_VERSION v35, localStorage). |
+| `app/` | React + TypeScript front end (Vite). `netlify.toml` builds it. |
+| `api/` | Node + TypeScript API (Express). `render.yaml` deploys it. |
+| `web/` | The original single-file ERP (`index.html`, build v39): the reference for the rebuild. |
 | `tests/` | Playwright and data checks (E2E scenarios, test cases, normCode parity). |
 
 ## Supabase project

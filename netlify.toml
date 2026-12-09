@@ -1,0 +1,8 @@
+# React app (Netlify). Set VITE_API_URL to the Render API address in Site settings → Environment variables.
+[build]
+  base = "app"
+  command = "npm run build"
+  publish = "dist"
+
+[build.environment]
+  NODE_VERSION = "22"
