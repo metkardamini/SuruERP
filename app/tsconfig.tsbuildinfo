@@ -1,1 +1,0 @@
-{"root":["./src/App.tsx","./src/main.tsx","./src/test-setup.ts","./src/auth/AuthContext.tsx","./src/layout/AppShell.tsx","./src/layout/nav.ts","./src/lib/api.ts","./src/lib/branding.ts","./src/lib/supabase.ts","./src/pages/ComingSoon.tsx","./src/pages/Customers.tsx","./src/pages/Home.tsx","./src/pages/Login.tsx","./vite.config.ts"],"version":"5.9.3"}
