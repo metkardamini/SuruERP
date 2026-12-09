@@ -9,39 +9,71 @@ export type Customer = {
 };
 type Form = Omit<Customer, 'id' | 'version' | 'creditLimit'> & { creditLimit: string };
 const EMPTY: Form = { name: '', code: '', gst: '', pan: '', address: '', shipAddress: '', contact: '', phone: '', email: '', terms: '', creditLimit: '', active: true };
+const TERMS = ['Advance', 'Net 15 days', 'Net 30 days', 'Net 45 days', 'Net 60 days', 'Net 90 days'];
+const toBody = (c: Customer | Form, extra: Partial<Form> = {}) => {
+  const f = { ...c, ...extra } as Form & { creditLimit: string | number | null };
+  const cl = f.creditLimit == null ? '' : String(f.creditLimit).replace(/,/g, '').trim();
+  return { ...f, creditLimit: cl === '' ? null : Number(cl) };
+};
 
+// Customer master — same layout as the original ERP page.
 export function Customers() {
   const { can } = useAuth();
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ['customers'], queryFn: () => api<Customer[]>('/customers') });
   const [q, setQ] = useState('');
   const [editing, setEditing] = useState<Customer | 'new' | null>(null);
+  const [toast, setToast] = useState('');
+  const toggle = useMutation({
+    mutationFn: (c: Customer) => api<Customer>(`/customers/${c.id}`, { method: 'PUT', body: { ...toBody(c, { active: !c.active } as Partial<Form>), version: c.version } }),
+    onSettled: () => qc.invalidateQueries({ queryKey: ['customers'] }),
+    onError: (e) => setToast((e as Error).message),
+  });
+  const all = list.data ?? [];
+  const rows = all.filter((c) => !q || c.name.toLowerCase().includes(q.toLowerCase()) || c.gst.toLowerCase().includes(q.toLowerCase()));
+  const edit = can('poinbox') || can('adminhub');
 
-  const rows = (list.data ?? []).filter((c) => !q || c.name.toLowerCase().includes(q.toLowerCase()) || c.gst.toLowerCase().includes(q.toLowerCase()));
   return (
     <div>
-      <div className="page-head">
-        <h2>Customers</h2>
-        {can('poinbox') && <button className="btn primary" onClick={() => setEditing('new')}>Add customer</button>}
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
+        <div>
+          <div style={{ fontSize: 16, fontWeight: 700 }}>Customer master</div>
+          <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>All customers must be created here before adding a PO</div>
+        </div>
+        {edit && <button className="btn primary sm" onClick={() => setEditing('new')}><i className="ti ti-plus" /> Add customer</button>}
       </div>
-      <div className="stats"><span><b>{list.data?.length ?? 0}</b> total</span><span><b>{list.data?.filter((c) => c.active).length ?? 0}</b> active</span></div>
-      <input className="search" placeholder="Search by name or GST" value={q} onChange={(e) => setQ(e.target.value)} />
-      {list.isLoading && <p className="muted">Loading…</p>}
-      {list.error && <div className="err" role="alert">{(list.error as Error).message}</div>}
-      <table className="grid">
-        <thead><tr><th>Customer</th><th>GST</th><th>Contact</th><th>Phone</th><th>Terms</th><th>Status</th><th /></tr></thead>
-        <tbody>
-          {rows.map((c) => (
-            <tr key={c.id} className={c.active ? '' : 'inactive'}>
-              <td><b>{c.name}</b><div className="muted small">{c.id}{c.code ? ` · ${c.code}` : ''}</div></td>
-              <td>{c.gst || '—'}</td><td>{c.contact || '—'}</td><td>{c.phone || '—'}</td><td>{c.terms || '—'}</td>
-              <td><span className={'badge ' + (c.active ? 'ok' : '')}>{c.active ? 'Active' : 'Inactive'}</span></td>
-              <td>{can('poinbox') && <button className="btn sm" onClick={() => setEditing(c)}>Edit</button>}</td>
-            </tr>
-          ))}
-          {!list.isLoading && !rows.length && <tr><td colSpan={7} className="muted">No customers found.</td></tr>}
-        </tbody>
-      </table>
+      <div className="g2" style={{ marginBottom: 14 }}>
+        <div className="tile yellow" style={{ padding: '12px 14px' }}><div className="tl" style={{ fontSize: 9 }}>Total customers</div><div className="tv" style={{ fontSize: 22 }}>{all.length}</div></div>
+        <div className="tile" style={{ padding: '12px 14px' }}><div className="tl" style={{ fontSize: 9 }}>Active</div><div className="tv" style={{ fontSize: 22 }}>{all.filter((c) => c.active).length}</div></div>
+      </div>
+      <input placeholder="Search customers..." value={q} onChange={(e) => setQ(e.target.value)}
+        style={{ padding: '8px 12px', border: '1px solid #D8D8D8', borderRadius: 8, fontSize: 12, width: 260, marginBottom: 10, fontFamily: 'inherit' }} />
+      {toast && <div className="serr show" role="alert">{toast}</div>}
+      {list.error && <div className="serr show" role="alert">{(list.error as Error).message}</div>}
+      {list.isLoading && <div className="empty">Loading…</div>}
+      {!list.isLoading && !rows.length && <div className="empty">No customers found.</div>}
+      {rows.map((c) => {
+        const shipDiff = c.shipAddress && c.shipAddress !== c.address;
+        return (
+          <div key={c.id} className="cus-card" style={c.active ? undefined : { opacity: 0.55 }}>
+            <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
+              <div style={{ flex: 1 }}>
+                <div style={{ fontSize: 13, fontWeight: 700 }}>{c.name} <span className="badge">{c.active ? 'Active' : 'Inactive'}</span> <span className="badge">{c.id}</span></div>
+                <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>{c.gst || 'No GST'} · {c.phone || '—'} · {c.contact || '—'}</div>
+                <div style={{ fontSize: 11, color: '#888', marginTop: 1 }}>📍 {c.address || '—'}</div>
+                {shipDiff && <div style={{ fontSize: 11, color: '#888', marginTop: 1 }}>🚚 Ship to: {c.shipAddress}</div>}
+                {c.terms && <div style={{ fontSize: 11, color: '#888', marginTop: 1 }}>Terms: {c.terms}{c.creditLimit != null ? ` · Credit: ₹${c.creditLimit.toLocaleString('en-IN')}` : ''}</div>}
+              </div>
+              {edit && (
+                <div style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                  <button className="btn sm" onClick={() => setEditing(c)}><i className="ti ti-edit" /> Edit</button>
+                  <button className={'btn sm' + (c.active ? ' danger' : '')} disabled={toggle.isPending} onClick={() => { setToast(''); toggle.mutate(c); }}>{c.active ? 'Deactivate' : 'Activate'}</button>
+                </div>
+              )}
+            </div>
+          </div>
+        );
+      })}
       {editing && <CustomerForm initial={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); void qc.invalidateQueries({ queryKey: ['customers'] }); }} />}
     </div>
   );
@@ -55,38 +87,44 @@ function CustomerForm({ initial, onClose, onSaved }: { initial: Customer | null;
   const save = useMutation({
     mutationFn: (body: object) => initial ? api<Customer>(`/customers/${initial.id}`, { method: 'PUT', body: { ...body, version: initial.version } }) : api<Customer>('/customers', { method: 'POST', body }),
     onSuccess: onSaved,
-    onError: (e) => {
-      const ae = e as ApiError;
-      setErr({ msg: ae.message, field: ae.field });
-      if (ae.code === 'stale') void qc.invalidateQueries({ queryKey: ['customers'] });
-    },
+    onError: (e) => { const ae = e as ApiError; setErr({ msg: ae.message, field: ae.field }); if (ae.code === 'stale') void qc.invalidateQueries({ queryKey: ['customers'] }); },
   });
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
-  const submit = (e: FormEvent) => {
-    e.preventDefault(); setErr(null);
-    const cl = f.creditLimit.replace(/,/g, '').trim();
-    save.mutate({ ...f, shipAddress: sameShip ? f.address : f.shipAddress, creditLimit: cl === '' ? null : Number(cl) });
-  };
-  const field = (k: keyof Form, label: string, extra: object = {}) => (
-    <label className={err?.field === k ? 'bad' : ''}>{label}<input aria-label={label} value={String(f[k] ?? '')} onChange={set(k)} {...extra} /></label>
-  );
+  const submit = (e: FormEvent) => { e.preventDefault(); setErr(null); save.mutate(toBody({ ...f, shipAddress: sameShip ? f.address : f.shipAddress })); };
+  const fg = (k: string) => 'fg' + (err?.field === k ? ' bad' : '');
   return (
-    <div className="modal-bg" role="dialog" aria-label={initial ? 'Edit customer' : 'Add customer'}>
-      <form className="modal" onSubmit={submit}>
-        <h3>{initial ? `Edit ${initial.name}` : 'Add customer'}</h3>
-        <div className="form-grid">
-          {field('name', 'Customer name *')}{field('code', 'Your customer code')}
-          {field('gst', 'GSTIN *')}{field('pan', 'PAN')}
-          {field('contact', 'Contact person')}{field('phone', 'Phone *')}
-          {field('email', 'Email')}{field('terms', 'Payment terms')}
-          {field('creditLimit', 'Credit limit (₹)', { inputMode: 'numeric' })}
-          <label>Status<select aria-label="Status" value={f.active ? '1' : '0'} onChange={(e) => setF({ ...f, active: e.target.value === '1' })}><option value="1">Active</option><option value="0">Inactive</option></select></label>
+    <div className="modal-bg open" role="dialog" aria-label={initial ? 'Edit customer' : 'Add customer'}>
+      <form className="modal wide" onSubmit={submit}>
+        <div className="mh"><span className="mt">{initial ? 'Edit customer' : 'Add customer'}</span><button type="button" className="xb" onClick={onClose}>✕</button></div>
+        {err && <div className="serr show" role="alert">{err.msg}</div>}
+        <div className="fr2">
+          <div className={fg('name')}><label>Customer name <span className="req">*</span></label><input aria-label="Customer name" value={f.name} onChange={set('name')} placeholder="e.g. KSB — Pimpri Plant" /></div>
+          <div className="fg"><label>Customer code</label><input aria-label="Customer code" value={f.code} onChange={set('code')} placeholder="e.g. CUS-KSB-PMP-001" /></div>
         </div>
-        <label className={err?.field === 'address' ? 'bad' : ''}>Billing address *<textarea aria-label="Billing address *" value={f.address} onChange={set('address')} /></label>
-        <label className="check"><input type="checkbox" checked={sameShip} onChange={(e) => setSameShip(e.target.checked)} /> Shipping address same as billing</label>
-        {!sameShip && <label>Shipping address<textarea aria-label="Shipping address" value={f.shipAddress} onChange={set('shipAddress')} /></label>}
-        {err && <div className="err" role="alert">{err.msg}</div>}
-        <div className="actions"><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save'}</button></div>
+        <div className="fg" style={{ background: '#F8F8FA', borderRadius: 9, padding: '8px 12px', marginBottom: '.6rem', fontSize: 11, color: '#888' }}>
+          <i className="ti ti-info-circle" /> Each plant/location should be a separate customer entry (e.g. "KSB — Pimpri Plant" and "KSB — Chennai Plant"). Invoice, dispatch challan, and GRN will use this customer's details directly.
+        </div>
+        <div className="fr3">
+          <div className={fg('gst')}><label>GST number <span className="req">*</span></label><input aria-label="GST number" maxLength={15} value={f.gst} onChange={set('gst')} placeholder="27AAAAA0000A1ZX" /></div>
+          <div className={fg('pan')}><label>PAN number</label><input aria-label="PAN number" maxLength={10} value={f.pan} onChange={set('pan')} placeholder="AAAAA0000A" /></div>
+          <div className={fg('creditLimit')}><label>Credit limit (₹)</label><input aria-label="Credit limit" value={f.creditLimit} onChange={set('creditLimit')} placeholder="e.g. 10,00,000" /></div>
+        </div>
+        <div className={fg('address')}><label>Billing address <span className="req">*</span></label><textarea aria-label="Billing address" rows={2} value={f.address} onChange={set('address')} placeholder="Full billing address including city, state, PIN" /></div>
+        <div className="fg"><label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}><input type="checkbox" style={{ width: 'auto' }} checked={sameShip} onChange={(e) => setSameShip(e.target.checked)} /> Same as billing address</label></div>
+        {!sameShip && <div className="fg"><label>Shipping address</label><textarea aria-label="Shipping address" rows={2} value={f.shipAddress} onChange={set('shipAddress')} placeholder="Full shipping address if different from billing" /></div>}
+        <div className="fr3">
+          <div className="fg"><label>Contact person</label><input aria-label="Contact person" value={f.contact} onChange={set('contact')} placeholder="e.g. Rajiv Mehta" /></div>
+          <div className={fg('phone')}><label>Phone <span className="req">*</span></label><input aria-label="Phone" value={f.phone} onChange={set('phone')} placeholder="+91 98xxx xxxxx" /></div>
+          <div className={fg('email')}><label>Email</label><input aria-label="Email" value={f.email} onChange={set('email')} placeholder="email@company.com" /></div>
+        </div>
+        <div className="fr2">
+          <div className="fg"><label>Payment terms</label><select aria-label="Payment terms" value={f.terms} onChange={set('terms')}><option value="">Select...</option>{TERMS.map((t) => <option key={t}>{t}</option>)}{f.terms && !TERMS.includes(f.terms) && <option>{f.terms}</option>}</select></div>
+          <div className="fg"><label>Status</label><select aria-label="Status" value={f.active ? '1' : '0'} onChange={(e) => setF({ ...f, active: e.target.value === '1' })}><option value="1">Active</option><option value="0">Inactive</option></select></div>
+        </div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn primary" disabled={save.isPending}>{save.isPending ? 'Saving…' : 'Save customer'}</button>
+        </div>
       </form>
     </div>
   );

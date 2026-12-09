@@ -1,0 +1,6 @@
+/* Small additions on top of the original ERP styles (legacy.css). */
+.soon{margin-left:auto;font-size:9px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--sidebar-sec-text);border:1px solid var(--sidebar-border);border-radius:4px;padding:0 5px}
+a.nav{text-decoration:none}
+.splash{display:flex;align-items:center;justify-content:center;height:100vh;background:#1C1C1E;color:#888;font-size:13px}
+.cus-card{background:var(--surface);border:1px solid var(--border-strong);border-radius:11px;padding:.85rem 1rem;margin-bottom:.6rem}
+.fg.bad input,.fg.bad textarea{border-color:var(--danger)}

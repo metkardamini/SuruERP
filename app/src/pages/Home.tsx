@@ -1,11 +1,8 @@
-import { useAuth } from '../auth/AuthContext';
-
 export function Home() {
-  const { me } = useAuth();
   return (
-    <div>
-      <h2>Good to see you, {me?.staff.name.split(' ')[0]}</h2>
-      <p className="muted">The new Suru ERP is being rebuilt module by module. Screens marked “soon” in the menu are on their way.</p>
+    <div className="panel" style={{ padding: '18px 20px' }}>
+      <div style={{ fontSize: 15, fontWeight: 700, marginBottom: 4 }}>Welcome to the new Suru ERP</div>
+      <div style={{ fontSize: 12, color: 'var(--ink-soft)' }}>Screens are being moved over one module at a time. Items marked “soon” in the menu are on their way.</div>
     </div>
   );
 }
