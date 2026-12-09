@@ -42,5 +42,26 @@ Old list columns kept but no longer written (marked DEPRECATED): `orders.stages`
 ## Checks
 `supabase/tests/006_core_tables_checks.sql`: 17 checks, all PASS on 9 Dec 2026: server IDs, duplicate step refused, unknown status refused, RM and FG balances from the ledgers, ledger rows can't be edited or deleted, wrong-sign movements refused, Product Code key on FG batches, order progress, stale save refused, production staff limited to their own stage and barred from QC results, QC inspector records inspections but can't post GRN lots, passed + failed must equal inspected, logged-out visitors see nothing.
 
-## Next: business functions
-Every multi-step action as one all-or-nothing database function: accept a PO line (order + stages + FG allocation + RM shortfall), discard/restore a line, start/complete a stage, send/receive outsourced work, record an inspection, raise/place an RM order, post a GRN, inspect a lot, issue/return RM, add/allocate FG, create/confirm/freeze a dispatch, tool issue/return/calibration, cancel an order.
+## Business functions (migrations 014 + 015, 9 Dec 2026)
+Each business step is one all-or-nothing database function. It checks who is calling and the state rules, writes the activity log, and refuses with `CODE: plain message`.
+
+| Function | Who | What it does |
+|---|---|---|
+| `accept_po_line` | Sale Order roles | Creates the order and its stages (in-house / outsourced), or reserves finished goods (FG-only or part FG); marks the PO line accepted; remembers the route for the Product Code |
+| `discard_po_line`, `restore_po_line` | Sale Order roles | Discard a pending line with a reason; bring it back |
+| `cancel_order` | Admin, Production Manager, PPC | Stops open stages, releases FG reservations, PO line back to pending |
+| `start_stage`, `complete_stage` | Staff assigned to the stage, or planners | Previous stage (and its QC) must be done; good + rejected + rework = quantity in; rejections need a reason and go to Rejected items; good quantity moves on, or waits for QC |
+| `inspect_stage` | QC | Passed moves to the next stage; failed is rejected |
+| `final_inspection` | QC | Passed quantity becomes an FG batch, enters FG stock and is reserved for the order; order ready for dispatch |
+| `place_rm_order` | Procurement | Draft → ordered |
+| `post_grn` | Stores / inward | Creates a lot waiting for inspection (not usable stock yet); updates the RM order |
+| `inspect_rm_lot` | QC | Accepted quantity enters RM stock; rejected goes back to the supplier; refuses acceptance while the test certificate is pending |
+| `issue_rm_to_order` | RM inventory / production | Issues oldest lots first; refuses more than is in stock |
+| `confirm_dispatch` | Admin, Dispatch | Needs an invoice number; refuses more than is in FG or left on the order; reduces FG, releases reservation, updates order and PO line |
+| `freeze_dispatch` | Admin, Dispatch | Needs documents; locks the dispatch and closes fully dispatched orders |
+
+The functions run with owner rights (015) because one step touches tables the caller can't write directly (for example QC moves the order on). The role checks inside each function are the guard. Users cannot write log lines directly.
+
+Checks: `supabase/tests/007_business_functions_checks.sql`, 36 checks, all PASS on 9 Dec 2026 (full flow PO line → stages → QC → final inspection → dispatch → freeze, FG acceptance + cancel, RM order → GRN → inspection → issue, and every refusal).
+
+Still to add as functions: outsourced send/receive with vendor challan, RM shortfall auto-order at acceptance, RM return/scrap, tool issue/return/calibration.
