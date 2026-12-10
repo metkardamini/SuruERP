@@ -3,7 +3,7 @@ export type Dims = { od: string; id: string; length: string; width: string; note
 export type Product = {
   id: string; code: string; codeNorm: string; name: string; material: string; type: 'single' | 'assembly'; uom: string; weight: number | null;
   hsn: string; customerDrawingNo: string; suruDrawingNo: string; aliases: Alias[]; dims: Dims; status: string; updatedAt: string | null;
-  version: number; hasBom: boolean; hasRouting: boolean;
+  version: number; hasBom: boolean; hasRouting: boolean; documents: import('../../lib/api').FileRef[];
 };
 export type Material = { stockItemId: string; partNo: string; type: string; qtyPerPiece: number; unit: string };
 export type Component = { partNo: string; qty: number };

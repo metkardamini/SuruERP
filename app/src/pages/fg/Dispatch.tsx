@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FileDrop, FileList } from '../../components/Files';
+import type { FileRef } from '../../lib/api';
 import { api } from '../../lib/api';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../lib/toast';
@@ -8,7 +10,7 @@ import { Buttons, Modal, fmtD } from '../rm/shared';
 type Ready = { orderId: string; poNo: string; customerId: string | null; customer: string; itemCode: string; description: string; unit: string; qty: number; dispatched: number; released: number; onDraft: number; canShip: number; waitingRelease: number; dueDate: string | null };
 type Disp = {
   id: string; customer: string; shipTo: string; status: string; dispatchedOn: string | null; invoiceNo: string; invoiceDate: string | null; vehicleNo: string; transporter: string; lrNo: string;
-  documents: { name: string }[]; frozenAt: string | null; reverseReason: string | null; createdAt: string; version: number; lines: { id: string; orderId: string; itemCode: string; description: string; qty: number; unit: string }[];
+  documents: { name: string; path?: string; size?: number; type?: string; uploadedAt?: string; uploadedBy?: string }[]; channel: string; frozenAt: string | null; reverseReason: string | null; createdAt: string; version: number; lines: { id: string; orderId: string; itemCode: string; description: string; qty: number; unit: string }[];
 };
 const DS: Record<string, { t: string; s: React.CSSProperties }> = { draft: { t: 'Draft', s: { background: '#F2F2F7', color: '#555' } }, dispatched: { t: 'Dispatched', s: { background: '#E6F1FB', color: '#185FA5' } }, frozen: { t: 'Frozen', s: { background: '#EAF3DE', color: '#27500A' } }, cancelled: { t: 'Reversed', s: { background: '#FCEBEB', color: '#791F1F' } } };
 const refresh = (qc: ReturnType<typeof useQueryClient>) => { for (const k of ['dispatch-ready', 'dispatches', 'fg', 'orders', 'sale-orders']) void qc.invalidateQueries({ queryKey: [k] }); };
@@ -88,9 +90,9 @@ function CreateShipment({ lines, customer, onClose }: { lines: { orderId: string
 function ShipmentWindow({ d, canEdit, onClose }: { d: Disp; canEdit: boolean; onClose: () => void }) {
   const toast = useToast(); const qc = useQueryClient();
   const [f, setF] = useState({ shipTo: d.shipTo, invoiceNo: d.invoiceNo, invoiceDate: d.invoiceDate ?? '', vehicleNo: d.vehicleNo, transporter: d.transporter, lrNo: d.lrNo });
-  const [docs, setDocs] = useState(d.documents); const [doc, setDoc] = useState(''); const [reason, setReason] = useState(''); const [err, setErr] = useState('');
+  const [docs, setDocs] = useState(d.documents); const [channel, setChannel] = useState(d.channel ?? ''); const [doc, setDoc] = useState(''); const [reason, setReason] = useState(''); const [err, setErr] = useState('');
   const editable = canEdit && ['draft', 'dispatched'].includes(d.status);
-  const save = useMutation({ mutationFn: () => api(`/dispatches/${d.id}`, { method: 'PUT', body: { ...f, documents: docs, version: d.version } }), onSuccess: () => { refresh(qc); toast('Shipment details saved.'); }, onError: (e) => setErr((e as Error).message) });
+  const save = useMutation({ mutationFn: () => api(`/dispatches/${d.id}`, { method: 'PUT', body: { ...f, documents: docs, channel, version: d.version } }), onSuccess: () => { refresh(qc); toast('Shipment details saved.'); }, onError: (e) => setErr((e as Error).message) });
   const act = useMutation({
     mutationFn: (a: 'confirm' | 'freeze' | 'reverse' | 'delete') => a === 'delete' ? api(`/dispatches/${d.id}`, { method: 'DELETE' }) : api(`/dispatches/${d.id}/${a}`, { method: 'POST', body: a === 'reverse' ? { reason } : {} }),
     onSuccess: (_r, a) => { refresh(qc); toast(a === 'confirm' ? `${d.id} dispatched — finished goods have left stock.` : a === 'freeze' ? `${d.id} frozen — read-only from now on.` : a === 'reverse' ? `${d.id} reversed — stock is back.` : `${d.id} deleted.`); onClose(); },
@@ -105,10 +107,12 @@ function ShipmentWindow({ d, canEdit, onClose }: { d: Disp; canEdit: boolean; on
           <div className="fg"><label>Ship to</label><input aria-label="Ship to" value={f.shipTo} onChange={set('shipTo')} /></div>
           <div className="fr2"><div className="fg"><label>Invoice no.</label><input aria-label="Invoice no" value={f.invoiceNo} onChange={set('invoiceNo')} /></div><div className="fg"><label>Invoice date</label><input aria-label="Invoice date" type="date" value={f.invoiceDate} onChange={set('invoiceDate')} /></div></div>
           <div className="fr3"><div className="fg"><label>Vehicle no.</label><input aria-label="Vehicle no" value={f.vehicleNo} onChange={set('vehicleNo')} /></div><div className="fg"><label>Transporter</label><input aria-label="Transporter" value={f.transporter} onChange={set('transporter')} /></div><div className="fg"><label>LR no.</label><input aria-label="LR no" value={f.lrNo} onChange={set('lrNo')} /></div></div>
+          <div className="fg"><label>Delivery channel</label><select aria-label="Delivery channel" disabled={!editable} value={channel} onChange={(e) => setChannel(e.target.value)}><option value="">—</option><option value="own_vehicle">Own vehicle</option><option value="transporter">Transporter</option><option value="courier">Courier</option><option value="hand">Hand delivery</option><option value="customer_pickup">Customer pickup</option></select></div>
           <div className="fg"><label>Documents (invoice, delivery challan, test certificates…)</label>
-            {docs.map((x, i) => <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, background: '#F8F8FA', borderRadius: 6, padding: '5px 10px', marginBottom: 4 }}><span><i className="ti ti-file" /> {x.name}</span>{editable && <button type="button" onClick={() => setDocs(docs.filter((_, j) => j !== i))} style={{ background: 'none', border: 'none', color: '#A32D2D', cursor: 'pointer' }}>✕</button>}</div>)}
-            {editable && <div style={{ display: 'flex', gap: 6 }}><input aria-label="Document name" placeholder="e.g. INV-501.pdf" value={doc} onChange={(e) => setDoc(e.target.value)} /><button type="button" className="btn sm" disabled={!doc.trim()} onClick={() => { setDocs([...docs, { name: doc.trim() }]); setDoc(''); }}>Add</button></div>}
-            <div style={{ fontSize: 10.5, color: '#888', marginTop: 4 }}>File upload arrives with document storage; record the document names for now.</div>
+            <FileList files={docs.filter((x) => x.path) as FileRef[]} onRemove={editable ? (x) => setDocs(docs.filter((y) => y.path !== x.path)) : undefined} />
+            {docs.filter((x) => !x.path).map((x, i) => <div key={i} style={{ display: 'flex', justifyContent: 'space-between', fontSize: 12, background: '#F8F8FA', borderRadius: 6, padding: '5px 10px', marginBottom: 4 }}><span><i className="ti ti-file" /> {x.name} <span style={{ color: '#888', fontSize: 10.5 }}>(name only)</span></span>{editable && <button type="button" onClick={() => setDocs(docs.filter((y) => y !== x))} style={{ background: 'none', border: 'none', color: '#A32D2D', cursor: 'pointer' }}>✕</button>}</div>)}
+            {editable && <FileDrop kind="dispatch-doc" entity={d.id} label="Upload invoice, challan, test certificates" onUploaded={(x) => setDocs((cur) => [...cur, x])} />}
+            {editable && docs.length !== d.documents.length && <div style={{ fontSize: 10.5, color: '#854F0B', marginTop: 4 }}>Save details to keep the document changes.</div>}
           </div>
         </fieldset>
         {d.reverseReason && <div style={{ fontSize: 12, color: '#791F1F' }}>Reversed: {d.reverseReason}</div>}

@@ -2,10 +2,12 @@ import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { fmtD } from '../rm/shared';
+import type { FileRef } from '../../lib/api';
+import { FileList } from '../../components/Files';
 import { PAGE, Pager, downloadCsv, searchStyle } from './shared';
 
 export type Insp = { id: string; at: string; checkpoint: string; type: string; orderId: string | null; rmLotId: string | null; fgBatchId: string | null; item: string; description: string;
-  customer: string; stage: string; vendor: string; heatNo: string; unit: string; inspected: number; passed: number; failed: number; result: string; reason: string; notes: string; disposition: string | null; inspector: string };
+  customer: string; stage: string; vendor: string; heatNo: string; unit: string; inspected: number; passed: number; failed: number; result: string; reason: string; notes: string; disposition: string | null; photos: FileRef[]; inspector: string };
 
 // Inspection History — every inspection across Inward RM, Stage QC, Outsourced returns, Final and FG — passed and failed.
 export function InspectionHistory() {
@@ -39,7 +41,7 @@ export function InspectionHistory() {
                 <td style={{ fontSize: 11.5 }}>{x.checkpoint}</td>
                 <td><span className="badge" style={x.failed === 0 ? { background: '#EAF3DE', color: '#27500A', borderColor: '#C0DD97' } : { background: '#FCEBEB', color: '#A32D2D', borderColor: '#F7C1C1' }}>{result(x)}</span></td>
                 <td style={{ fontSize: 11.5 }}>{fmtD(x.at)}</td>
-                <td style={{ fontSize: 11.5 }}>{[x.reason, x.disposition && `→ ${x.disposition}`, x.notes, x.inspector && `by ${x.inspector}`].filter(Boolean).join(' · ') || '—'}</td></tr>
+                <td style={{ fontSize: 11.5 }}>{[x.reason, x.disposition && `→ ${x.disposition}`, x.notes, x.inspector && `by ${x.inspector}`].filter(Boolean).join(' · ') || '—'}{x.photos?.length > 0 && <FileList files={x.photos} compact />}</td></tr>
             ))}
           </tbody></table>
       </div>

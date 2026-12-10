@@ -51,6 +51,7 @@ export function makeFakeDb() {
     dispatches: [],
     tools: [{ id: 'TL-0001', name: 'Vernier caliper 0-150', qty: 3, inducted_on: '2026-01-10', calibration: { lastOn: '2026-06-01', dueOn: '2027-06-01', result: 'ok' }, version: 1 }, { id: 'TL-0002', name: 'Micrometer 25-50', qty: 1, inducted_on: '2026-01-10', calibration: { lastOn: '2025-06-01', dueOn: '2026-06-01', result: 'ok' }, version: 1 }],
     tool_movements: [],
+    drawings: [],
     tool_calibrations: [],
     dispatch_lines: [],
     purchase_orders: [{ id: 'PO-0001', po_no: '4500001', customer_id: 'CUS-001', customer_name: 'Demo Customer 1', po_date: '2026-12-01', due_date: '2026-12-31', plant_no: null, source: 'manual', status: 'open', is_re_received: false, re_received_from_id: null, extra: {}, created_at: '2026-12-01T05:00:00Z', version: 1 }],
@@ -86,6 +87,7 @@ export function makeFakeDb() {
     tools: (s) => can(s, 'fgtools'),
     products: (s) => can(s, 'productdata') || can(s, 'poinbox'), bom_entries: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     routings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
+    drawings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     purchase_orders: (s) => can(s, 'poinbox'), po_items: (s) => can(s, 'poinbox'),
   };
   // Generated column code_norm (= norm_code(part_no / product_code)) and timestamps, like the database.
@@ -121,6 +123,7 @@ export function makeFakeDb() {
     tables.fg_movements.push({ id: `FGM-${tables.fg_movements.length + 1}`, fg_item_id, fg_batch_id: null, type, qty, order_id, dispatch_id, reason, moved_at: new Date(Date.now() + tables.fg_movements.length).toISOString() });
   const mv = (rm_stock_id: string, rm_lot_id: string | null, type: string, qty: number, order_id: string | null, reason: string) =>
     tables.rm_movements.push({ id: `RMV-${tables.rm_movements.length + 1}`, rm_stock_id, rm_lot_id: rm_lot_id ?? null, type, qty, unit: 'kg', order_id, rm_order_id: null, reason, moved_at: new Date(Date.now() + tables.rm_movements.length).toISOString() });
+  const files = new Map<string, { body: Buffer; type?: string }>();
   const factory = (token?: string): Db => {
     // Tokens are either the short test names below or a JWT whose `sub` is the staff ID (browser tests).
     let sub = '';
@@ -245,7 +248,7 @@ export function makeFakeDb() {
         if (!can(me, 'qc')) return refuse('NOT_ALLOWED', 'Only QC can record inspection results.');
         const p = Number(args.p_passed), f = Number(args.p_failed ?? 0);
         const qci = `QCI-${String(tables.qc_inspections.length + 1).padStart(5, '0')}`;
-        const rec = (o: Row | null, extra: Row) => tables.qc_inspections.push({ id: qci, inspected_at: new Date(Date.now() + tables.qc_inspections.length).toISOString(), qty_inspected: p + f, qty_passed: p, qty_failed: f,
+        const rec = (o: Row | null, extra: Row) => tables.qc_inspections.push({ id: qci, inspected_at: new Date(Date.now() + tables.qc_inspections.length).toISOString(), qty_inspected: p + f, photos: args.p_photos ?? [], qty_passed: p, qty_failed: f,
           result: f === 0 ? 'pass' : p === 0 ? 'fail' : 'partial', failure_reason: args.p_reason, notes: args.p_notes, inspector_id: me.id, order_id: o?.id ?? null, extra: { disposition: f > 0 ? args.p_disposition : null }, ...extra });
         const fail = (o: Row) => { if (f > 0 && args.p_disposition === 'rework') o.extra = { ...o.extra, pending_rework: Number(o.extra.pending_rework ?? 0) + f }; if (f > 0 && args.p_disposition !== 'rework') tables.rejected_items.push({ order_id: o.id, qty: f, reason: args.p_reason }); };
         if (['stage', 'outsourced_return'].includes(args.p_checkpoint)) {
@@ -534,7 +537,15 @@ export function makeFakeDb() {
       };
       return api;
     };
-    return { rpc, from } as unknown as Db;
+    const storage = { from: (bucket: string) => ({
+      upload: async (path: string, body: Buffer, o: { contentType?: string } = {}) => {
+        if (!me) return err('JWT expired', 'PGRST301');
+        if (files.has(`${bucket}/${path}`)) return err('The resource already exists', '409');
+        files.set(`${bucket}/${path}`, { body, type: o.contentType }); return { data: { path }, error: null };
+      },
+      createSignedUrl: async (path: string, secs: number) => (!me ? err('JWT expired', 'PGRST301') : files.has(`${bucket}/${path}`) ? { data: { signedUrl: `https://files.test/${bucket}/${path}?exp=${secs}` }, error: null } : err('Object not found', '404')),
+    }) };
+    return { rpc, from, storage } as unknown as Db;
   };
-  return { factory, tables, pins, ALL_AREAS };
+  return { factory, tables, pins, ALL_AREAS, files };
 }

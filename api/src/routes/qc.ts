@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { FileRef } from './files.js';
 import { ctx } from '../lib/auth.js';
 import { ApiError, fromDb } from '../lib/errors.js';
 import { parse } from './admin.js';
@@ -71,6 +72,7 @@ const InspectInput = z.object({
   checkpoint: z.enum(['stage', 'outsourced_return', 'final', 'fg_release', 'fg_batch', 'rm_lot']),
   subjectId: z.string().min(1), passed: z.coerce.number().min(0), failed: z.coerce.number().min(0).optional().default(0),
   reason: blank, notes: blank, disposition: z.enum(['scrap', 'rework']).optional().default('scrap'), replace: z.boolean().optional().default(false), bin: blank,
+  photos: z.array(FileRef).max(10, 'At most 10 photos.').optional().default([]),
 }).refine((x) => !(x.failed > 0 && !x.reason), { message: 'Enter the failure reason.', path: ['reason'] })
   .refine((x) => x.passed + x.failed > 0, { message: 'Enter the passed and failed quantities.', path: ['passed'] });
 qcRoutes.post('/inspect', async (req, res, next) => {
@@ -78,7 +80,7 @@ qcRoutes.post('/inspect', async (req, res, next) => {
     const i = parse(InspectInput, req.body);
     const id = await rpc(ctx(req).db, 'record_inspection', {
       p_checkpoint: i.checkpoint, p_subject_id: i.subjectId, p_passed: i.passed, p_failed: i.failed, p_reason: i.reason || null, p_notes: i.notes || null,
-      p_disposition: i.disposition, p_replace: i.replace, p_photos: [], p_bin: i.bin || null,
+      p_disposition: i.disposition, p_replace: i.replace, p_photos: i.photos, p_bin: i.bin || null,
     });
     res.status(201).json({ inspectionId: id });
   } catch (e) { next(e); }
@@ -104,7 +106,7 @@ qcRoutes.get('/history', async (req, res, next) => {
         item: ord?.customer_item_no ?? rm?.part_no ?? (x.fg_batch_id ? fgBy.get(x.fg_batch_id)?.part_no : null) ?? '', description: ord?.description ?? rm?.name ?? '',
         customer: ord?.customer ?? '', stage: stg?.stage_name ?? '', vendor: stg?.vendor_name ?? '', heatNo: lot?.heat_no ?? '', unit: ord?.unit ?? 'Nos',
         inspected: Number(x.qty_inspected), passed: Number(x.qty_passed), failed: Number(x.qty_failed), result: x.result, reason: x.failure_reason ?? '', notes: x.notes ?? '',
-        disposition: x.extra?.disposition ?? null, inspector: names.get(x.inspector_id)?.name ?? '',
+        disposition: x.extra?.disposition ?? null, photos: (x.photos ?? []) as FileRef[], inspector: names.get(x.inspector_id)?.name ?? '',
       };
     }));
   } catch (e) { next(e); }

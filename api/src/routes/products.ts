@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { FileRef } from './files.js';
 import { ctx } from '../lib/auth.js';
 import { ApiError, fromDb } from '../lib/errors.js';
 import { normCode } from '../lib/validate.js';
@@ -35,13 +36,13 @@ const today = () => new Date().toISOString();
 type ProductRow = {
   id: string; part_no: string; code_norm: string; name: string | null; material: string | null; type: string | null; uom: string | null;
   weight: number | null; hsn: string | null; customer_drawing_no: string | null; suru_drawing_no: string | null; routing_id: string | null;
-  status: string | null; aliases: Alias[]; dims: Record<string, string>; extra: Record<string, unknown>; created_at?: string; updated_at?: string; version: number;
+  status: string | null; aliases: Alias[]; documents?: unknown[] | null; dims: Record<string, string>; extra: Record<string, unknown>; created_at?: string; updated_at?: string; version: number;
 };
 type Alias = { customerId: string; aliasName: string; custDrawingNo: string };
 const toProduct = (p: ProductRow, flags?: { hasBom: boolean; hasRouting: boolean }) => ({
   id: p.id, code: p.part_no, codeNorm: p.code_norm, name: p.name ?? '', material: p.material ?? '', type: p.type ?? 'single', uom: p.uom ?? 'Nos',
   weight: p.weight, hsn: p.hsn ?? '', customerDrawingNo: p.customer_drawing_no ?? '', suruDrawingNo: p.suru_drawing_no ?? '',
-  aliases: p.aliases ?? [], dims: { od: '', id: '', length: '', width: '', notes: '', ...(p.dims ?? {}) }, status: p.status ?? 'active',
+  aliases: p.aliases ?? [], documents: (p.documents ?? []) as FileRef[], dims: { od: '', id: '', length: '', width: '', notes: '', ...(p.dims ?? {}) }, status: p.status ?? 'active',
   updatedAt: p.updated_at ?? null, version: p.version, ...(flags ?? {}),
 });
 
@@ -86,6 +87,7 @@ const ProductInput = z.object({
   weight: num, customerDrawingNo: blank, suruDrawingNo: blank,
   dims: z.object({ od: blank, id: blank, length: blank, width: blank, notes: blank }).optional().default({ od: '', id: '', length: '', width: '', notes: '' }),
   aliases: z.array(z.object({ customerId: blank, aliasName: blank, custDrawingNo: blank })).optional().default([]),
+  documents: z.array(FileRef).max(30, 'At most 30 documents per product.').optional().default([]),
 });
 type ProductIn = z.infer<typeof ProductInput>;
 const productCols = (p: ProductIn) => ({
@@ -93,6 +95,7 @@ const productCols = (p: ProductIn) => ({
   customer_drawing_no: p.customerDrawingNo || null, suru_drawing_no: p.suruDrawingNo || null, dims: p.dims,
   has_drawing: !!(p.customerDrawingNo || p.suruDrawingNo),
   aliases: p.aliases.filter((a) => a.customerId || a.aliasName || a.custDrawingNo),
+  documents: p.documents,
 });
 
 async function flagsByCode(db: Db) {

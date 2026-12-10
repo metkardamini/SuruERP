@@ -27,11 +27,12 @@ import { Tools } from './pages/fg/Tools';
 import { SaleOrderHistory } from './pages/history/SaleOrderHistory';
 import { InspectionHistory } from './pages/history/InspectionHistory';
 import { FailureInsights } from './pages/history/FailureInsights';
+import { DrawingRegister } from './pages/drawings/Drawings';
 import { Dispatch } from './pages/fg/Dispatch';
 
 const READY: Record<string, ReactElement> = {
   '/': <Home />, '/customers': <Customers />, '/admin': <AdminHub />, '/staff': <StaffMaster />, '/vendors': <Vendors />,
-  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />, '/qc': <QcDashboard />, '/rework': <Rework />, '/raw-material': <RawMaterial />, '/procurement': <Procurement />, '/inward': <Inward />, '/finished-goods': <FinishedGoods />, '/dispatch': <Dispatch />, '/tools': <Tools />, '/history': <SaleOrderHistory />, '/inspection-history': <InspectionHistory />, '/failure-insights': <FailureInsights />,
+  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />, '/qc': <QcDashboard />, '/rework': <Rework />, '/raw-material': <RawMaterial />, '/procurement': <Procurement />, '/inward': <Inward />, '/finished-goods': <FinishedGoods />, '/dispatch': <Dispatch />, '/tools': <Tools />, '/history': <SaleOrderHistory />, '/inspection-history': <InspectionHistory />, '/failure-insights': <FailureInsights />, '/drawings': <DrawingRegister />,
 };
 
 export function App() {

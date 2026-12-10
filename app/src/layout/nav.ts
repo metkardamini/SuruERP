@@ -21,6 +21,7 @@ export const NAV: NavGroup[] = [
   { key: 'masters', title: 'Masters', items: [
     { path: '/customers', label: 'Customer master', icon: 'ti-users', area: 'poinbox', ready: true },
     { path: '/products', label: 'Product master', icon: 'ti-box', area: 'productdata', ready: true },
+    { path: '/drawings', label: 'Drawing register', icon: 'ti-file-type-pdf', area: 'productdata', ready: true },
   ] },
   { key: 'inventory', title: 'Inventory', items: [
     { path: '/finished-goods', label: 'Finished Goods', icon: 'ti-box', area: 'fgtools', ready: true },

@@ -1,6 +1,8 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { api, ApiError } from '../../lib/api';
+import { api, ApiError, type FileRef } from '../../lib/api';
+import { FileDrop, FileList } from '../../components/Files';
+import { DrawingForm, DrawingTable, type Drawing } from '../drawings/Drawings';
 import { useToast } from '../../lib/toast';
 import { type Alias, type Dims, type Product, type ProductDetail, sectionHead } from './types';
 import { BomTab } from './BomTab';
@@ -8,8 +10,8 @@ import { RoutingTab } from './RoutingTab';
 
 export type HubTab = 'details' | 'bom' | 'routing' | 'drawings' | 'stock';
 type Customer = { id: string; name: string };
-type Form = { code: string; name: string; material: string; type: 'single' | 'assembly'; uom: string; hsn: string; weight: string; customerDrawingNo: string; suruDrawingNo: string; dims: Dims; aliases: Alias[] };
-const EMPTY: Form = { code: '', name: '', material: '', type: 'single', uom: 'Nos', hsn: '', weight: '', customerDrawingNo: '', suruDrawingNo: '', dims: { od: '', id: '', length: '', width: '', notes: '' }, aliases: [] };
+type Form = { code: string; name: string; material: string; type: 'single' | 'assembly'; uom: string; hsn: string; weight: string; customerDrawingNo: string; suruDrawingNo: string; dims: Dims; aliases: Alias[]; documents: FileRef[] };
+const EMPTY: Form = { code: '', name: '', material: '', type: 'single', uom: 'Nos', hsn: '', weight: '', customerDrawingNo: '', suruDrawingNo: '', dims: { od: '', id: '', length: '', width: '', notes: '' }, aliases: [], documents: [] };
 const toForm = (p: Product): Form => ({ ...p, weight: p.weight == null ? '' : String(p.weight) });
 const small = { width: '100%', padding: '7px 8px', border: '1px solid #D8D8D8', borderRadius: 6, fontSize: 12, fontFamily: 'inherit', boxSizing: 'border-box' } as const;
 
@@ -21,6 +23,7 @@ export function ProductHub({ productId, initialTab, onClose, onCreated }: { prod
   const detail = useQuery({ queryKey: ['product', productId], queryFn: () => api<ProductDetail>(`/products/${productId}`), enabled: !!productId });
   const customers = useQuery({ queryKey: ['customers'], queryFn: () => api<Customer[]>('/customers') });
   const [f, setF] = useState<Form>(EMPTY);
+  const [dwg, setDwg] = useState<Partial<Drawing> | null>(null);
   const [err, setErr] = useState<{ msg: string; field?: string } | null>(null);
   const p = detail.data?.product;
   useEffect(() => { if (p) setF(toForm(p)); }, [p]);
@@ -125,7 +128,9 @@ export function ProductHub({ productId, initialTab, onClose, onCreated }: { prod
             ))}
             <div className="divr" />
             <div style={sectionHead}>Additional documents</div>
-            <div className="uz" style={{ opacity: 0.6, cursor: 'default' }}><i className="ti ti-upload" /> Document upload arrives with document storage (Drawing register).</div>
+            <FileList files={f.documents} onRemove={(d) => setF({ ...f, documents: f.documents.filter((x) => x.path !== d.path) })} />
+            <FileDrop kind="product-doc" entity={f.code || 'new-product'} label="Upload documents (specs, quality plans, certificates)" onUploaded={(d) => setF((cur) => ({ ...cur, documents: [...cur.documents, d] }))} />
+            {f.documents.length > 0 && <div style={{ fontSize: 11, color: '#888', marginTop: 4 }}>Save the product to keep document changes.</div>}
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>{saveProductBtn}</div>
           </div>
         )}
@@ -137,13 +142,15 @@ export function ProductHub({ productId, initialTab, onClose, onCreated }: { prod
               <div className="fg"><label>Customer drawing no.</label><input aria-label="Customer drawing no." placeholder="e.g. CUST-DWG-4402" value={f.customerDrawingNo} onChange={set('customerDrawingNo')} /></div>
               <div className="fg"><label>Suru internal drawing no.</label><input aria-label="Suru internal drawing no." placeholder="e.g. SI-2024-001" value={f.suruDrawingNo} onChange={set('suruDrawingNo')} /></div>
             </div>
-            <div className="uz" style={{ opacity: 0.6, cursor: 'default' }}><i className="ti ti-upload" /> Drawing file upload arrives with the Drawing register (document storage).</div>
+            {p ? <><div style={{ ...sectionHead, marginTop: 14 }}>Drawing files &amp; revisions</div><DrawingTable item={p.code} onAdd={(pre) => setDwg(pre ?? { item: p.code, type: 'customer', customerRef: f.customerDrawingNo, suruRef: f.suruDrawingNo })} /></>
+              : <div style={{ fontSize: 11.5, color: '#888' }}>Save the product first, then upload drawing files here.</div>}
             <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 16 }}>{saveProductBtn}</div>
           </div>
         )}
 
         {tab === 'bom' && p && detail.data && <BomTab product={p} bom={detail.data.bom} />}
         {tab === 'routing' && p && detail.data && <RoutingTab product={p} routings={detail.data.routings} />}
+        {dwg && <DrawingForm preset={{ ...dwg, item: p?.code }} onClose={() => setDwg(null)} />}
 
         {tab === 'stock' && p && detail.data && (
           <div style={{ maxHeight: '64vh', overflowY: 'auto' }}>

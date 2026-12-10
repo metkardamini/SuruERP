@@ -89,7 +89,7 @@ export const dispatchRoutes = Router();
 const toDispatch = (d: Row, lines: Row[]) => ({
   id: d.id, customerId: d.customer_id, customer: d.customer_name ?? '', shipTo: d.ship_to ?? '', status: d.status, dispatchedOn: d.dispatched_on, invoiceNo: d.invoice_no ?? '',
   invoiceDate: d.invoice_date, vehicleNo: d.vehicle_no ?? '', transporter: d.transporter ?? '', lrNo: d.lr_no ?? '', documents: (d.documents ?? []) as { name: string }[],
-  frozenAt: d.frozen_at, reverseReason: d.extra?.reverse_reason ?? null, createdAt: d.created_at, version: d.version,
+  channel: d.extra?.channel ?? '', frozenAt: d.frozen_at, reverseReason: d.extra?.reverse_reason ?? null, createdAt: d.created_at, version: d.version,
   lines: lines.map((l) => ({ id: l.id, orderId: l.order_id, poItemId: l.po_item_id, itemCode: l.part_no, description: l.description ?? '', qty: Number(l.qty), unit: l.unit ?? 'Nos' })),
 });
 // Orders with quantity that has passed final inspection and is not yet on a shipment.
@@ -135,13 +135,13 @@ dispatchRoutes.post('/', async (req, res, next) => {
 dispatchRoutes.put('/:id', async (req, res, next) => {
   try {
     const { db } = ctx(req);
-    const b = parse(Header.extend({ documents: z.array(z.object({ name: z.string().trim().min(1) })).optional(), version: z.coerce.number().int() }), req.body);
+    const b = parse(Header.extend({ documents: z.array(z.object({ name: z.string().trim().min(1) }).passthrough()).max(30).optional(), channel: z.enum(['', 'own_vehicle', 'transporter', 'courier', 'hand', 'customer_pickup']).optional(), version: z.coerce.number().int() }), req.body);
     const cur = one(await db.from('dispatches').select('*').eq('id', req.params.id));
     if (!cur) throw new ApiError(404, 'not_found', 'Dispatch not found.');
     if (!['draft', 'dispatched'].includes(cur.status)) throw new ApiError(409, 'frozen', 'A frozen or cancelled dispatch is read-only.');
     const r = await db.from('dispatches').update({
       ship_to: b.shipTo || null, invoice_no: b.invoiceNo || null, invoice_date: b.invoiceDate, vehicle_no: b.vehicleNo || null, transporter: b.transporter || null, lr_no: b.lrNo || null,
-      ...(b.documents ? { documents: b.documents } : {}), version: b.version,
+      ...(b.documents ? { documents: b.documents } : {}), ...(b.channel !== undefined ? { extra: { ...(cur.extra ?? {}), channel: b.channel } } : {}), version: b.version,
     }).eq('id', cur.id).select('*');
     if (r.error) throw fromDb(r.error, 'dispatch');
     if (!r.data?.length) throw new ApiError(403, 'forbidden', 'You do not have permission to change dispatches.');

@@ -75,7 +75,7 @@ try:
         pg.goto('http://localhost:4173/dispatch'); pg.wait_for_selector('#dispatch-table >> text=Dispatched'); pg.click('#dispatch-table tr:has-text("DSP-0001") >> button:has-text("Open")')
         pg.click('button:has-text("Freeze")')
         check('F8 freezing needs the documents', 'documents' in pg.wait_for_selector('[role=dialog] [role=alert]').inner_text())
-        pg.fill('[aria-label="Document name"]', 'INV-501.pdf'); pg.click('[role=dialog] button:text-is("Add")'); pg.click('button:has-text("Save details")'); toast('saved'); pg.wait_for_timeout(400)
+        open('/tmp/INV-501.pdf','wb').write(b'%PDF-1.4 invoice'); pg.set_input_files('[role=dialog] input[aria-label="Upload invoice, challan, test certificates"]', '/tmp/INV-501.pdf'); pg.wait_for_selector('[role=dialog] .file-row:has-text("INV-501.pdf")'); pg.select_option('[aria-label="Delivery channel"]', 'transporter'); pg.click('button:has-text("Save details")'); toast('saved'); pg.wait_for_timeout(400)
         pg.click('[role=dialog] .xb'); pg.click('#dispatch-table tr:has-text("DSP-0001") >> button:has-text("Open")'); pg.click('button:has-text("Freeze")'); toast('frozen')
         pg.wait_for_selector('#dispatch-table >> text=Frozen')
         check('F9 frozen shipment is read-only', True)

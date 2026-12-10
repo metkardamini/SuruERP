@@ -1,6 +1,8 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { FileDrop, FileList } from '../../components/Files';
 import { api } from '../../lib/api';
+import type { FileRef } from '../../lib/api';
 import { useToast } from '../../lib/toast';
 
 type QueueItem = {
@@ -84,12 +86,13 @@ export function QcDashboard() {
 
 function Inspect({ item, onClose }: { item: QueueItem; onClose: () => void }) {
   const toast = useToast(); const qc = useQueryClient();
-  const [f, setF] = useState({ passed: String(item.tcPending ? 0 : item.qty), failed: '0', reason: '', notes: '', disposition: 'scrap' as 'scrap' | 'rework', bin: '' });
+  const [f, setF] = useState({ passed: String(item.tcPending ? 0 : item.qty), failed: '0', reason: '', notes: '', disposition: 'scrap' as 'scrap' | 'rework', bin: '', replace: false });
+  const [photos, setPhotos] = useState<FileRef[]>([]);
   const [err, setErr] = useState('');
   const num = (v: string) => Math.max(0, Number(v) || 0);
   const total = num(f.passed) + num(f.failed);
   const go = useMutation({
-    mutationFn: () => api('/qc/inspect', { method: 'POST', body: { checkpoint: item.checkpoint, subjectId: item.subjectId, passed: num(f.passed), failed: num(f.failed), reason: f.reason, notes: f.notes, disposition: f.disposition, bin: f.bin } }),
+    mutationFn: () => api('/qc/inspect', { method: 'POST', body: { checkpoint: item.checkpoint, subjectId: item.subjectId, passed: num(f.passed), failed: num(f.failed), reason: f.reason, notes: f.notes, photos, replace: f.replace && f.disposition === 'scrap', disposition: f.disposition, bin: f.bin } }),
     onSuccess: () => {
       for (const k of ['qc-queue', 'qc-history', 'orders', 'order', 'production-queue', 'qc-rework', 'sale-orders']) void qc.invalidateQueries({ queryKey: [k] });
       toast(`${item.title}: ${num(f.passed)} passed${num(f.failed) ? `, ${num(f.failed)} ${item.canRework ? f.disposition === 'rework' ? 'to rework' : 'scrapped' : 'rejected'}` : ''}.`); onClose();
@@ -119,6 +122,10 @@ function Inspect({ item, onClose }: { item: QueueItem; onClose: () => void }) {
           {item.canRework && <div className="fg"><label>What happens to the failed pieces?</label>
             <div style={{ display: 'flex', gap: 8 }}><div role="radio" aria-checked={f.disposition === 'scrap'} style={card(f.disposition === 'scrap')} onClick={() => setF({ ...f, disposition: 'scrap' })}>Scrap</div><div role="radio" aria-checked={f.disposition === 'rework'} style={card(f.disposition === 'rework')} onClick={() => setF({ ...f, disposition: 'rework' })}>Rework</div></div>
             <div style={{ fontSize: 10.5, color: '#888', marginTop: 4 }}>Rework pieces wait in Rework for a decision (rework stages, vendor, or scrap).</div></div>}
+          {item.canRework && f.disposition === 'scrap' && <label style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12, marginBottom: 10, cursor: 'pointer' }}><input type="checkbox" aria-label="Order replacement" checked={f.replace} onChange={(e) => setF({ ...f, replace: e.target.checked })} /> Make replacements — create a linked order for the scrapped quantity</label>}
+          <div className="fg"><label>Photos of the defect</label>
+            <FileList files={photos} onRemove={(x) => setPhotos(photos.filter((y) => y.path !== x.path))} />
+            <FileDrop kind="qc-photo" entity={item.orderId ?? item.subjectId} accept="image/*" label="Add photos" onUploaded={(x) => setPhotos((cur) => [...cur, x])} /></div>
         </>}
         {item.checkpoint === 'final' && <div className="fg"><label>FG bin / location</label><input aria-label="Bin" placeholder="e.g. R1-B2" value={f.bin} onChange={(e) => setF({ ...f, bin: e.target.value })} /></div>}
         <div className="fg"><label>Notes</label><input aria-label="Notes" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></div>
