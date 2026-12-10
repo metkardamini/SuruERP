@@ -6,3 +6,5 @@ a.nav{text-decoration:none}
 .fg.bad input,.fg.bad textarea{border-color:var(--danger)}
 .rp-table th{word-break:normal;overflow-wrap:normal;hyphens:none;min-width:84px}
 #pm-table th{word-break:normal;overflow-wrap:normal;hyphens:none}
+#inbox-table td{white-space:normal;overflow:visible;text-overflow:clip}
+#inbox-table th{word-break:normal;overflow-wrap:normal}

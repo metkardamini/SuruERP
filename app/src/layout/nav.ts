@@ -5,7 +5,7 @@ export type NavGroup = { key: string; title?: string; items: NavItem[] };
 export const NAV: NavGroup[] = [
   { key: 'overview', title: 'Overview', items: [
     { path: '/', label: 'Home', icon: 'ti-home', ready: true },
-    { path: '/sale-orders', label: 'Sale Order Management', icon: 'ti-inbox', area: 'poinbox' },
+    { path: '/sale-orders', label: 'Sale Order Management', icon: 'ti-inbox', area: 'poinbox', ready: true },
   ] },
   { key: 'orders', title: 'Production Management', items: [
     { path: '/production', label: 'Production dashboard', icon: 'ti-clipboard-list', area: 'proddash' },

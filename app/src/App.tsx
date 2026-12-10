@@ -14,10 +14,11 @@ import { OperationMaster } from './pages/admin/OperationMaster';
 import { OrganizationProfile } from './pages/admin/OrganizationProfile';
 import { RolesPermissions } from './pages/admin/RolesPermissions';
 import { ProductMaster } from './pages/products/ProductMaster';
+import { SaleOrders } from './pages/sales/SaleOrders';
 
 const READY: Record<string, ReactElement> = {
   '/': <Home />, '/customers': <Customers />, '/admin': <AdminHub />, '/staff': <StaffMaster />, '/vendors': <Vendors />,
-  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />,
+  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />,
 };
 
 export function App() {
