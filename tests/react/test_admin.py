@@ -56,7 +56,7 @@ try:
         pg.check('.modal label:has-text("Cutting") input'); pg.fill('[aria-label=PIN]', '5555'); pg.click('.modal button:has-text("Add staff")')
         t = toast(); pg.wait_for_selector('.tbl >> text=Ravi Patil')
         check('A3 new staff saved with a server ID and their stage', 'added as ST-010' in t and pg.is_visible('.tbl tr:has-text("Ravi Patil") >> text=Cutting'), t)
-        pg.click('.tbl tr:has-text("Demo Staff 3") >> text=Deactivate'); t = toast()
+        pg.click('.tbl tr:has-text("Demo Staff 3") >> text=Deactivate'); t = toast('can no longer log in')
         pg.wait_for_selector('.tbl tr:has-text("Demo Staff 3") >> button:text-is("Activate")')
         check('A4 deactivate staff', 'can no longer log in' in t, t)
         check('A5 Admin cannot deactivate themselves (no button on own row)', pg.locator('.tbl tr:has-text("Demo Staff 1") >> text=Deactivate').count() == 0)

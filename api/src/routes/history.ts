@@ -46,3 +46,13 @@ historyRoutes.get('/sale-orders', async (req, res, next) => {
     res.json({ pos: summary, deliveries, cancelled });
   } catch (e) { next(e); }
 });
+
+// Recent activity (Home): the latest entries of the activity log.
+historyRoutes.get('/activity', async (req, res, next) => {
+  try {
+    const r = await ctx(req).db.from('activity_log').select('order_id,at,by_name,stage,status,notes');
+    if (r.error) throw fromDb(r.error, 'activity');
+    res.json(((r.data as Row[]) ?? []).sort((a, b) => String(b.at).localeCompare(String(a.at))).slice(0, 8)
+      .map((x) => ({ orderId: x.order_id, at: x.at, by: x.by_name ?? '', stage: x.stage ?? '', status: x.status ?? '', notes: x.notes ?? '' })));
+  } catch (e) { next(e); }
+});

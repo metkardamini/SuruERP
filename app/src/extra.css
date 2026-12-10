@@ -13,3 +13,9 @@ a.nav{text-decoration:none}
 #qc-table td,#qc-history td,#rework-table td{white-space:normal;overflow:visible;text-overflow:clip}
 #rm-table td,#rmo-table td,#waiting-table td,#expected-table td,#lots-table td{white-space:normal;overflow:visible;text-overflow:clip}
 #fg-table td,#ready-table td,#dispatch-table td{white-space:normal;overflow:visible;text-overflow:clip}
+/* Home dashboard rows (as in the original Home widgets) */
+.home .row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 17px;border-bottom:1px solid var(--border);cursor:pointer;transition:background .1s;font-size:12.5px}
+.home .row:hover{background:var(--surface-hover)}
+.home .row:last-child{border-bottom:0}
+.home .tile{cursor:pointer}
+.home .g2 .panel{margin-bottom:0}
