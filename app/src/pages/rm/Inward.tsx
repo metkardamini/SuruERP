@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useToast } from '../../lib/toast';
 import { Buttons, LOT_STATUS, type Lot, Modal, type RmItem, type RmOrder, fmtD } from './shared';
+import { dmy, openDoc } from '../../lib/print';
 
 const refresh = (qc: ReturnType<typeof useQueryClient>) => { for (const k of ['rm-orders', 'grn-lots', 'rm-items', 'qc-queue']) void qc.invalidateQueries({ queryKey: [k] }); };
 
@@ -47,7 +48,7 @@ export function Inward() {
                 <td style={{ fontSize: 12 }}>{l.heatNo || '—'}<div style={{ fontSize: 10.5, color: '#888' }}>{l.grnRef || ''}</div></td>
                 <td style={{ fontSize: 12 }}>{l.received} {l.unit}{l.accepted + l.rejected > 0 && <div style={{ fontSize: 10.5, color: '#888' }}>accepted {l.accepted} · rejected {l.rejected}</div>}</td>
                 <td style={{ fontSize: 12 }}>{LOT_STATUS[l.status] ?? l.status}</td>
-                <td>{l.status === 'tc_pending' && <button className="btn sm" disabled={tc.isPending} onClick={() => tc.mutate(l)}>TC received</button>}</td></tr>
+                <td><div style={{ display: 'flex', gap: 5 }}>{l.status === 'tc_pending' && <button className="btn sm" disabled={tc.isPending} onClick={() => tc.mutate(l)}>TC received</button>}<button className="btn sm" onClick={() => void grnSlip(l)}><i className="ti ti-printer" /> GRN</button></div></td></tr>
             ))}
           </tbody>
         </table>
@@ -79,4 +80,16 @@ function PostGrn({ order, onClose }: { order: RmOrder | null; onClose: () => voi
       <Buttons onClose={onClose} onOk={() => { setErr(''); if (!f.rmStockId) { setErr(order ? 'This RM order’s material is not in RM inventory — add the RM item first.' : 'Choose the raw material.'); return; } if (!(Number(f.qty) > 0)) { setErr('Enter the quantity received.'); return; } go.mutate(); }} ok="Post GRN" busy={go.isPending} />
     </Modal>
   );
+}
+
+/** Printable goods receipt note for a lot. */
+function grnSlip(l: Lot) {
+  return openDoc({
+    title: 'GOODS RECEIPT NOTE', number: l.grnRef || l.id, leftHead: 'Receipt', rightHead: 'Supplier',
+    left: [['Received on', dmy(l.receivedOn)], ['Lot', l.id], ['Against RM order', l.rmOrderId ?? '—'], ['Heat no.', l.heatNo], ['Test certificate', l.tcStatus === 'received' ? 'Received' : 'Pending']],
+    right: [['Name', l.supplier]],
+    table: { head: ['Material', 'Description', 'Received', 'Accepted', 'Rejected'], align: ['left', 'left', 'right', 'right', 'right'],
+      rows: [[l.code, l.name, `${l.received} ${l.unit}`, l.accepted + l.rejected > 0 ? `${l.accepted} ${l.unit}` : 'Inspection pending', l.rejected ? `${l.rejected} ${l.unit}` : '—']] },
+    signatures: ['Received by (Stores)', 'Inspected by (QC)'],
+  });
 }

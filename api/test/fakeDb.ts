@@ -430,6 +430,34 @@ export function makeFakeDb() {
         }
         return { data: null, error: null };
       }
+      if (name === 'job_work_list') {
+        if (!can(me, 'procurement') && !['admin', 'ppc'].includes(me.role)) return refuse('NOT_ALLOWED', 'You cannot see job work (it shows vendor rates).');
+        return { data: tables.order_stages.filter((x) => x.type === 'outsourced').map((x) => { const o = order(x.order_id)!; const v = tables.suppliers.find((y) => y.id === x.vendor_id);
+          return { stageId: x.id, orderId: o.id, poNo: o.po_no, customer: o.customer, itemCode: o.customer_item_no, description: o.description, qty: x.qty_in || o.mfg_qty, unit: o.unit ?? 'Nos', batchId: o.batch_id,
+            rmSupply: o.rm_supply, orderStatus: o.status, stageName: x.stage_name, seq: x.seq, status: x.status, qcStatus: x.qc_status, vendorId: x.vendor_id, vendorName: v?.name ?? x.vendor_name, vendorEmail: v?.email ?? null,
+            vendorGst: v?.gst ?? null, sentOn: x.sent_on, expectedReturn: x.expected_return, returnedOn: x.returned_on, challanNo: x.challan_no ?? null, returnChallanNo: x.return_challan_no ?? null,
+            qtyGood: x.qty_good, qtyRejected: x.qty_rejected, jw: x.extra?.jw ?? {}, version: 1, hsn: null, materials: [], wastagePct: 0 }; }).filter((x) => x.orderStatus !== 'cancelled'), error: null };
+      }
+      if (name === 'job_work_update') {
+        if (!can(me, 'procurement') && !['admin', 'ppc'].includes(me.role)) return refuse('NOT_ALLOWED', 'Only Purchase, PPC or Admin can manage job work.');
+        const st = tables.order_stages.find((x) => x.id === args.p_stage_id && x.type === 'outsourced'); if (!st) return refuse('NOT_FOUND', 'Job work stage not found.');
+        const o = order(st.order_id)!; const d = args.p_data ?? {}; let jw = { ...(st.extra?.jw ?? {}) }; const qty = st.qty_in || o.mfg_qty;
+        const a = args.p_action;
+        if (a === 'rate') {
+          if (!['per_piece', 'lump'].includes(d.rateType)) return refuse('INVALID', 'Choose per piece or lump sum.');
+          if (!(Number(d.rate) > 0)) return refuse('INVALID', 'Enter a rate above 0.');
+          if (d.vendorId && d.vendorId !== st.vendor_id) { if (st.sent_on) return refuse('BAD_STATE', 'Material is already at the vendor — the vendor cannot change now.'); const v = tables.suppliers.find((y) => y.id === d.vendorId); if (!v) return refuse('NOT_FOUND', 'Vendor not found.'); st.vendor_id = v.id; st.vendor_name = v.name; }
+          jw = { ...jw, rate: Number(d.rate), rateType: d.rateType, amount: d.rateType === 'lump' ? Number(d.rate) : Math.round(Number(d.rate) * qty * 100) / 100 };
+          if (jw.poNo) { jw = { ...jw, poStatus: 'generated', poRevised: true }; delete jw.sentAt; delete jw.ackAt; }
+        } else if (a === 'po') { if (!jw.rate) return refuse('NO_RATE', 'Set the job work rate first.'); if (!jw.poNo) { counters.JWPO = (counters.JWPO ?? 0) + 1; jw.poNo = `JWPO-${String(counters.JWPO).padStart(3, '0')}`; jw.poDate = '2026-12-10'; } jw.poStatus = 'generated'; delete jw.poRevised; }
+        else if (a === 'sent') { if (!jw.poNo) return refuse('NO_PO', 'Generate the job work PO first.'); jw = { ...jw, poStatus: 'sent', sentAt: new Date().toISOString(), sentTo: d.sentTo || null }; }
+        else if (a === 'ack') { if (!jw.sentAt) return refuse('BAD_STATE', 'Send the PO to the vendor first.'); jw = { ...jw, poStatus: 'acknowledged', ackAt: new Date().toISOString() }; }
+        else if (a === 'challan') { if (!jw.challanNo) { counters.JWC = (counters.JWC ?? 0) + 1; jw.challanNo = `JWC-${String(counters.JWC).padStart(3, '0')}`; jw.challanDate = '2026-12-10'; } }
+        else if (a === 'invoice') { if (!jw.poNo) return refuse('NO_PO', 'Generate the job work PO before recording the invoice.'); if (!String(d.no ?? '').trim()) return refuse('INVALID', 'Enter the invoice number.'); jw.invoice = { no: String(d.no).trim(), date: d.date || null, amount: d.amount === '' || d.amount == null ? null : Number(d.amount), file: d.file ?? null, recordedBy: me.name }; }
+        else return refuse('INVALID', 'Unknown job work action.');
+        st.extra = { ...(st.extra ?? {}), jw }; log(o.id, st.stage_name, 'job_work_' + a, a);
+        return { data: jw, error: null };
+      }
       if (['allocate_fg', 'deallocate_fg'].includes(name)) {
         if (!can(me, 'poinbox') && !can(me, 'fgtools')) return refuse('NOT_ALLOWED', 'You cannot reserve finished goods.');
         if (!String(args.p_reason ?? '').trim()) return refuse('NO_REASON', 'Enter the reason.');
