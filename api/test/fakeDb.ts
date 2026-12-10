@@ -149,6 +149,8 @@ export function makeFakeDb() {
       if (name === 'set_staff_pin') {
         if (args.p_staff_id !== me.id && !can(me, 'adminhub')) return err("Only Admin can set another person's PIN", 'P0001');
         if (!staff.some((s) => s.id === args.p_staff_id)) return err('Staff not found', 'P0001');
+        if (!/^\d{4}$/.test(args.p_new_pin)) return err('PIN must be exactly 4 digits', 'P0001');
+        if (args.p_staff_id === me.id && (pins[me.id] ?? ({ 'ST-001': '1111', 'ST-003': '3333', 'ST-004': '4444', 'ST-005': '5005' } as Record<string, string>)[me.id]) !== args.p_current_pin) return err('Current PIN is incorrect', 'P0001');
         pins[args.p_staff_id] = args.p_new_pin; return { data: null, error: null };
       }
       // Sale Order business functions (the real rules live in the database; these mirror the refusals the API passes on).

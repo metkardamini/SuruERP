@@ -56,3 +56,14 @@ describe('QC photos', () => {
     expect((await request(app).get('/api/qc/history').set(admin)).body[0].photos[0].name).toBe('dent.jpg');
   });
 });
+
+describe('my PIN', () => {
+  it('PIN1 change own PIN needs the current PIN and a non-trivial new one', async () => {
+    const a = { Authorization: 'Bearer tok-staff' };
+    expect((await request(app).post('/api/me/pin').set(a).send({ currentPin: '9999', newPin: '2580' })).body.error.message).toMatch(/current PIN is incorrect/);
+    expect((await request(app).post('/api/me/pin').set(a).send({ currentPin: '3333', newPin: '1111' })).body.error.field).toBe('newPin');
+    expect((await request(app).post('/api/me/pin').set(a).send({ currentPin: '3333', newPin: '25a0' })).status).toBe(400);
+    expect((await request(app).post('/api/me/pin').set(a).send({ currentPin: '3333', newPin: '2580' })).status).toBe(204);
+    expect(fake.pins['ST-003']).toBe('2580');
+  });
+});

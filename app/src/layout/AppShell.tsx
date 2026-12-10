@@ -5,6 +5,7 @@ import { useAuth } from '../auth/AuthContext';
 import { api } from '../lib/api';
 import { applyAccentColor, type Branding } from '../lib/branding';
 import { HUB_PAGES, NAV, ROLE_LABEL, allowed } from './nav';
+import { About, ChangePin, MyAccess } from './ProfileDialogs';
 
 const greetWord = () => { const h = new Date().getHours(); return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening'; };
 
@@ -17,6 +18,7 @@ export function AppShell() {
   const brandQ = useQuery({ queryKey: ['branding'], queryFn: () => api<Branding>('/public/branding'), staleTime: 5 * 60_000 });
   const brand = brandQ.data ?? null;
   const [menuOpen, setMenuOpen] = useState(false);
+  const [dlg, setDlg] = useState<'pin' | 'access' | 'about' | null>(null);
   const [now, setNow] = useState(new Date());
   const role = me?.staff.role ?? '';
   const groups = useMemo(() => NAV.map((g) => ({ ...g, items: g.items.filter((i) => allowed(i, can, role)) })).filter((g) => g.items.length), [can, role]);
@@ -89,7 +91,11 @@ export function AppShell() {
                   <div style={{ fontSize: 13, fontWeight: 700, color: 'var(--ink)' }}>{me.staff.name}</div>
                   <div style={{ fontSize: 11, color: '#888' }}>{ROLE_LABEL[me.staff.role] ?? me.staff.role}</div>
                 </div>
-                <div className="tb-pm-item" style={{ color: 'var(--danger)' }} onClick={() => { setMenuOpen(false); void signOut(); }}><i className="ti ti-logout" /> Log out</div>
+                <div className="tb-pm-item" onClick={() => { setMenuOpen(false); setDlg('access'); }}><i className="ti ti-shield-check" /> My role access</div>
+                <div className="tb-pm-item" onClick={() => { setMenuOpen(false); setDlg('pin'); }}><i className="ti ti-key" /> Change my PIN</div>
+                <div className="tb-pm-item" onClick={() => { setMenuOpen(false); void signOut(); }}><i className="ti ti-switch-horizontal" /> Switch user</div>
+                <div className="tb-pm-item" onClick={() => { setMenuOpen(false); setDlg('about'); }}><i className="ti ti-info-circle" /> About</div>
+                <div className="tb-pm-item" style={{ color: 'var(--danger)', borderTop: '1px solid var(--border)' }} onClick={() => { setMenuOpen(false); void signOut(); }}><i className="ti ti-logout" /> Log out</div>
               </div>
             )}
           </div>
@@ -100,6 +106,7 @@ export function AppShell() {
         </div>
         <div className="content-wrap" onClick={() => menuOpen && setMenuOpen(false)}>
           <Outlet />
+          {dlg === 'pin' && <ChangePin onClose={() => setDlg(null)} />}{dlg === 'access' && <MyAccess onClose={() => setDlg(null)} />}{dlg === 'about' && <About onClose={() => setDlg(null)} />}
         </div>
       </div>
     </div>
