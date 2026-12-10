@@ -11,3 +11,4 @@ a.nav{text-decoration:none}
 #orders-table td,#prodq-table td{white-space:normal;overflow:visible;text-overflow:clip}
 #orders-table th,#prodq-table th{word-break:normal;overflow-wrap:normal}
 #qc-table td,#qc-history td,#rework-table td{white-space:normal;overflow:visible;text-overflow:clip}
+#rm-table td,#rmo-table td,#waiting-table td,#expected-table td,#lots-table td{white-space:normal;overflow:visible;text-overflow:clip}

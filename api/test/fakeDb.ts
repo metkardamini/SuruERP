@@ -38,10 +38,11 @@ export function makeFakeDb() {
     bom_entries: [],
     routings: [],
     rm_stock: [
-      { id: 'STK-0001', part_no: 'RM-SS316-RND-40', name: 'SS316 round 40', material: 'SS316', grade: 'SS316', shape: 'Round', size: '40', size_unit: 'mm', uom: 'kg' },
-      { id: 'STK-0002', part_no: 'RM-EN8-RND-25', name: 'EN8 round 25', material: 'EN8', grade: 'EN8', shape: 'Round', size: '25', size_unit: 'mm', uom: 'kg' },
+      { id: 'STK-0001', part_no: 'RM-SS316-RND-40', name: 'SS316 round 40', material: 'SS316', grade: 'SS316', shape: 'Round', size: '40', size_unit: 'mm', uom: 'kg', min_qty: 50, max_qty: 500, version: 1 },
+      { id: 'STK-0002', part_no: 'RM-EN8-RND-25', name: 'EN8 round 25', material: 'EN8', grade: 'EN8', shape: 'Round', size: '25', size_unit: 'mm', uom: 'kg', min_qty: 20, max_qty: 200, version: 1 },
     ],
-    rm_stock_balance: [{ rm_stock_id: 'STK-0001', part_no: 'RM-SS316-RND-40', code_norm: 'rmss316rnd40', name: 'SS316 round 40', uom: 'kg', on_hand: 120 }],
+    rm_movements: [{ id: 'RMV-1', rm_stock_id: 'STK-0001', rm_lot_id: null, type: 'opening', qty: 120, unit: 'kg', order_id: null, rm_order_id: null, reason: 'Opening stock', moved_at: '2026-12-01T05:00:00Z' }],
+    rm_orders: [],
     fg_stock_balance: [{ fg_item_id: 'INV-0001', part_no: 'DEMO-PRD-001', code_norm: 'demoprd001', name: 'Demo Product 1', uom: 'Nos', on_hand: 40, allocated: 10, available: 30 }],
     purchase_orders: [{ id: 'PO-0001', po_no: '4500001', customer_id: 'CUS-001', customer_name: 'Demo Customer 1', po_date: '2026-12-01', due_date: '2026-12-31', plant_no: null, source: 'manual', status: 'open', is_re_received: false, re_received_from_id: null, extra: {}, created_at: '2026-12-01T05:00:00Z', version: 1 }],
     po_items: [
@@ -58,7 +59,7 @@ export function makeFakeDb() {
     company_settings: [{ id: 1, name: 'Suru Industries', short_name: 'S', tagline: 'Precision Manufacturing', address: 'Malegaon MIDC, Sinnar', gst: null, pan: null, phone: null, email: null, brand_color: '#F5C518', version: 1 }],
   };
   const inUse = new Set(['STG-003']); // a stage referenced by an order
-  const counters: Record<string, number> = { CUS: 1, SUP: 1, STG: 3, ST: 9, PT: 2, BOM: 0, RTG: 0, PO: 1, POI: 2, ORD: 0 };
+  const counters: Record<string, number> = { CUS: 1, SUP: 1, STG: 3, ST: 9, PT: 2, BOM: 0, RTG: 0, PO: 1, POI: 2, ORD: 0, STK: 2, RM: 0, LOT: 1 };
   const pins: Record<string, string> = {};
   const unique: Record<string, string[]> = { suppliers: ['code'], stages_master: ['name'] };
   const keyOf: Record<string, string[]> = { role_permissions: ['role', 'area'], supplier_bank_details: ['supplier_id'] };
@@ -70,6 +71,8 @@ export function makeFakeDb() {
     supplier_bank_details: (s) => can(s, 'adminhub'),
     suppliers: (s) => s.role === 'admin' || s.role === 'purchase',
     stages_master: (s) => can(s, 'productdata'),
+    rm_stock: (s) => can(s, 'rminv') || can(s, 'inward') || can(s, 'prodqueue'),
+    rm_orders: (s) => can(s, 'procurement') || can(s, 'inward') || can(s, 'prodqueue') || can(s, 'qc'),
     products: (s) => can(s, 'productdata') || can(s, 'poinbox'), bom_entries: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     routings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     purchase_orders: (s) => can(s, 'poinbox'), po_items: (s) => can(s, 'poinbox'),
@@ -92,6 +95,8 @@ export function makeFakeDb() {
     const nxt = tables.order_stages.find((x) => x.order_id === o.id && x.seq === seq + 1);
     if (nxt) nxt.qty_in = good; else o.status = 'awaiting_final_qc';
   };
+  const mv = (rm_stock_id: string, rm_lot_id: string | null, type: string, qty: number, order_id: string | null, reason: string) =>
+    tables.rm_movements.push({ id: `RMV-${tables.rm_movements.length + 1}`, rm_stock_id, rm_lot_id: rm_lot_id ?? null, type, qty, unit: 'kg', order_id, rm_order_id: null, reason, moved_at: new Date(Date.now() + tables.rm_movements.length).toISOString() });
   const factory = (token?: string): Db => {
     // Tokens are either the short test names below or a JWT whose `sub` is the staff ID (browser tests).
     let sub = '';
@@ -105,6 +110,7 @@ export function makeFakeDb() {
       if (name === 'login_branding') { const c = tables.company_settings[0]; return { data: [{ name: c.name, short_name: c.short_name, tagline: c.tagline, brand_color: c.brand_color }], error: null }; }
       if (!me) return err('JWT expired', 'PGRST301');
       if (name === 'my_session') return { data: pub(me), error: null };
+      if (name === 'can') return { data: can(me, args.p_area), error: null };
       if (name === 'next_id') { const p = args.p_prefix as string; counters[p] = (counters[p] ?? 0) + 1; return { data: `${p}-${String(counters[p]).padStart(3, '0')}`, error: null }; }
       if (name === 'create_staff') {
         if (!can(me, 'adminhub')) return err('Only Admin can add staff', 'P0001');
@@ -234,7 +240,9 @@ export function makeFakeDb() {
           const l = tables.rm_lots.find((x) => x.id === args.p_subject_id); if (!l) return refuse('NOT_FOUND', 'GRN lot not found.');
           if (p + f !== Number(l.qty_received)) return refuse('QTY_MISMATCH', `Accepted + rejected must equal the ${l.qty_received} received.`);
           if (p > 0 && l.status === 'tc_pending') return refuse('TC_PENDING', 'The test certificate is still pending: material cannot be accepted yet.');
-          rec(null, { subject_type: 'rm_lot', rm_lot_id: l.id, checkpoint: 'Inward inspection' }); l.status = f === 0 ? 'passed' : p === 0 ? 'failed' : 'partial'; return { data: qci, error: null };
+          rec(null, { subject_type: 'rm_lot', rm_lot_id: l.id, checkpoint: 'Inward inspection' }); l.status = f === 0 ? 'passed' : p === 0 ? 'failed' : 'partial'; l.qty_accepted = p; l.qty_rejected = f;
+          if (p > 0) mv(l.rm_stock_id, l.id, 'receipt', p, null, 'Passed inward inspection');
+          return { data: qci, error: null };
         }
         return refuse('INVALID', 'Unknown inspection checkpoint.');
       }
@@ -249,6 +257,56 @@ export function makeFakeDb() {
         tables.orders.push({ ...structuredClone(o), id: nid, qty: Number(args.p_qty), mfg_qty: Number(args.p_qty), fg_qty: 0, status: 'accepted', linked_from_order: o.id, extra: { kind: 'rework' } });
         (args.p_stages ?? []).forEach((x: Row, i: number) => tables.order_stages.push({ id: `OST-R${i}${nid}`, order_id: nid, seq: i + 1, stage_name: x.stage_name, type: x.type ?? 'inhouse', status: 'Pending', qc_after: !!x.qc_after, qc_status: null, qty_in: i === 0 ? Number(args.p_qty) : 0, qty_good: 0, qty_rejected: 0, qty_rework: 0 }));
         return { data: nid, error: null };
+      }
+      // Raw material business functions (simplified mirror of 014/016).
+      const onHand = (stk: string, lot?: string | null) => tables.rm_movements.filter((m) => m.rm_stock_id === stk && (!lot || m.rm_lot_id === lot)).reduce((n, m) => n + Number(m.qty), 0);
+      const rmRole = can(me, 'rminv') || can(me, 'prodqueue');
+      if (name === 'adjust_rm_stock') {
+        if (!can(me, 'rminv')) return refuse('NOT_ALLOWED', 'Only stores or planners can correct RM stock.');
+        if (onHand(args.p_rm_stock_id) + Number(args.p_qty) < 0) return refuse('NEGATIVE_STOCK', `Only ${onHand(args.p_rm_stock_id)} in stock; it cannot go below zero.`);
+        mv(args.p_rm_stock_id, args.p_lot_id, args.p_scrap ? 'scrap' : Number(args.p_qty) > 0 && args.p_reason === 'Opening stock' ? 'opening' : 'adjustment', Number(args.p_qty), null, args.p_reason); return { data: null, error: null };
+      }
+      if (name === 'issue_rm_to_order' || name === 'return_rm') {
+        if (!rmRole) return refuse('NOT_ALLOWED', 'You cannot move raw material.');
+        if (!order(args.p_order_id)) return refuse('NOT_FOUND', 'Open order not found.');
+        const q = Number(args.p_qty);
+        if (name === 'issue_rm_to_order') { if (onHand(args.p_rm_stock_id) < q) return refuse('RM_SHORT', `Only ${onHand(args.p_rm_stock_id)} in stock.`); mv(args.p_rm_stock_id, args.p_lot_id, 'issue', -q, args.p_order_id, 'Issued to order'); }
+        else { const net = -tables.rm_movements.filter((m) => m.rm_stock_id === args.p_rm_stock_id && m.order_id === args.p_order_id).reduce((n, m) => n + Number(m.qty), 0); if (q > net) return refuse('RETURN_TOO_MUCH', `Only ${net} of this material is with order ${args.p_order_id}.`); mv(args.p_rm_stock_id, null, 'return', q, args.p_order_id, args.p_reason ?? 'Returned'); }
+        return { data: null, error: null };
+      }
+      if (name === 'raise_rm_order') {
+        const stk = tables.rm_stock.find((x) => x.id === args.p_rm_stock_id); if (!stk) return refuse('NOT_FOUND', 'RM item not found.');
+        const sup = args.p_supplier_id ? tables.suppliers.find((x) => x.id === args.p_supplier_id) : null;
+        const id = `RM-${String(++counters.RM).padStart(4, '0')}`;
+        tables.rm_orders.push({ id, supplier_id: sup?.id ?? null, supplier_name: sup?.name ?? null, part_no: stk.part_no, material: stk.material, grade: stk.grade, size: stk.size, qty: Number(args.p_qty), unit: stk.uom, expected_date: args.p_expected_date, status: 'draft', linked_order: args.p_linked_order, extra: { note: args.p_note, suggested_supplier_id: 'SUP-001' }, created_at: new Date(Date.now() + counters.RM).toISOString(), version: 1 });
+        return { data: id, error: null };
+      }
+      if (name === 'place_rm_order') {
+        if (!can(me, 'procurement')) return refuse('NOT_ALLOWED', 'Only procurement roles can place RM orders.');
+        const r = tables.rm_orders.find((x) => x.id === args.p_rm_order_id); if (!r) return refuse('NOT_FOUND', 'RM order not found.');
+        if (r.status !== 'draft') return refuse('BAD_STATE', 'Only a draft RM order can be placed.');
+        if (!r.supplier_id) return refuse('INVALID', 'Choose a supplier and quantity first.');
+        r.status = 'ordered'; r.ordered_on = '2026-12-10'; return { data: null, error: null };
+      }
+      if (name === 'post_grn') {
+        if (!can(me, 'inward')) return refuse('NOT_ALLOWED', 'Only stores / inward can post a GRN.');
+        const r = args.p_rm_order_id ? tables.rm_orders.find((x) => x.id === args.p_rm_order_id) : null;
+        if (args.p_rm_order_id && (!r || !['ordered', 'partially_received'].includes(r.status))) return refuse('BAD_STATE', `RM order ${args.p_rm_order_id} is ${r?.status ?? 'missing'}.`);
+        const id = `LOT-${String(++counters.LOT).padStart(5, '0')}`;
+        tables.rm_lots.push({ id, rm_stock_id: args.p_rm_stock_id, rm_order_id: args.p_rm_order_id, supplier_id: r?.supplier_id ?? null, grn_ref: args.p_grn_ref, heat_no: args.p_heat_no, tc_status: args.p_tc_status, received_on: '2026-12-10', qty_received: Number(args.p_qty), qty_accepted: 0, qty_rejected: 0, unit: args.p_unit, status: args.p_tc_status === 'pending' ? 'tc_pending' : 'awaiting_inspection', created_at: new Date(Date.now() + counters.LOT).toISOString() });
+        if (r) { const got = tables.rm_lots.filter((l) => l.rm_order_id === r.id).reduce((n, l) => n + l.qty_received, 0); r.status = got >= r.qty ? 'received' : 'partially_received'; }
+        return { data: id, error: null };
+      }
+      if (name === 'record_tc') {
+        const l = tables.rm_lots.find((x) => x.id === args.p_lot_id); if (!l) return refuse('NOT_FOUND', 'GRN lot not found.');
+        if (l.status !== 'tc_pending') return refuse('BAD_STATE', 'This lot is not waiting for a test certificate.');
+        l.status = 'awaiting_inspection'; l.tc_status = 'received'; return { data: null, error: null };
+      }
+      if (name === 'confirm_rm_for_waiting_order') {
+        const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
+        if (!o.waiting_on_rm) return refuse('BAD_STATE', 'This order is not waiting for raw material.');
+        if (o.extra.sim_still_short) return refuse('RM_STILL_SHORT', 'Still short: 5 kg of SS316 round 40. Wait for the GRN to pass inspection.');
+        o.waiting_on_rm = false; o.status = 'accepted'; return { data: null, error: null };
       }
       if (['hold_order', 'resume_order', 'cancel_order', 'order_cancel_impact'].includes(name)) {
         if (!planner) return refuse('NOT_ALLOWED', 'Only Admin, Production Manager or PPC can do this.');
@@ -268,14 +326,19 @@ export function makeFakeDb() {
       const q: Row = { filters: [] as [string, unknown][], op: 'select' };
       const run = async () => {
         if (!me) return err('JWT expired', 'PGRST301');
-        const t = tables[table];
+        const sum = (f: (m: Row) => boolean) => tables.rm_movements.filter(f).reduce((n, m) => n + Number(m.qty), 0);
+        const views: Record<string, () => Row[]> = {
+          rm_stock_balance: () => tables.rm_stock.map((x) => { const on = sum((m) => m.rm_stock_id === x.id); return { rm_stock_id: x.id, part_no: x.part_no, code_norm: normCode(x.part_no), name: x.name, uom: x.uom, min_qty: x.min_qty, on_hand: on, below_min: on < Number(x.min_qty ?? 0) }; }),
+          rm_lot_balance: () => tables.rm_lots.map((l) => ({ rm_lot_id: l.id, rm_stock_id: l.rm_stock_id, heat_no: l.heat_no, status: l.status, unit: l.unit, on_hand: sum((m) => m.rm_lot_id === l.id) })),
+        };
+        const t = views[table] ? views[table]() : tables[table];
         const match = (r: Row) => q.filters.every(([c, v]: [string, unknown]) => r[c] === v);
         const shape = (r: Row) => {
           const o = table === 'staff' ? pub(r) : structuredClone(r);
           if (table === 'suppliers' && String(q.columns ?? '').includes('supplier_bank_details')) o.supplier_bank_details = tables.supplier_bank_details.find((b) => b.supplier_id === r.id) ?? null;
           return o;
         };
-        if (q.op === 'select') return { data: t.filter(match).sort((a, b) => (q.order ? (a[q.order] > b[q.order] ? 1 : -1) : 0)).map(shape), error: null };
+        if (q.op === 'select') return { data: (t ?? []).filter(match).sort((a, b) => (q.order ? (a[q.order] > b[q.order] ? 1 : -1) : 0)).map(shape), error: null };
         const w = writers[table]?.(me) ?? false;
         const dup = (row: Row, self?: Row) => (unique[table] ?? []).some((c) => row[c] != null && t.some((r) => r !== self && r[c] === row[c]));
         if (q.op === 'insert') {

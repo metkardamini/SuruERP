@@ -12,8 +12,8 @@ export const NAV: NavGroup[] = [
     { path: '/production-queue', label: 'Production queue', icon: 'ti-list-numbers', area: 'prodqueue', ready: true },
   ] },
   { key: 'procurement', title: 'Procurement Management', items: [
-    { path: '/procurement', label: 'Procurement', icon: 'ti-shopping-cart', area: 'procurement' },
-    { path: '/inward', label: 'Inward & GRN', icon: 'ti-truck-delivery', area: 'inward' },
+    { path: '/procurement', label: 'Procurement', icon: 'ti-shopping-cart', area: 'procurement', ready: true },
+    { path: '/inward', label: 'Inward & GRN', icon: 'ti-truck-delivery', area: 'inward', ready: true },
   ] },
   { key: 'masters', title: 'Masters', items: [
     { path: '/customers', label: 'Customer master', icon: 'ti-users', area: 'poinbox', ready: true },
@@ -21,7 +21,7 @@ export const NAV: NavGroup[] = [
   ] },
   { key: 'inventory', title: 'Inventory', items: [
     { path: '/finished-goods', label: 'Finished Goods', icon: 'ti-box', area: 'fgtools' },
-    { path: '/raw-material', label: 'Raw Material Inventory', icon: 'ti-package', area: 'rminv' },
+    { path: '/raw-material', label: 'Raw Material Inventory', icon: 'ti-package', area: 'rminv', ready: true },
     { path: '/tools', label: 'Tools', icon: 'ti-tools', area: 'fgtools' },
   ] },
   { key: 'quality', title: 'Quality Management', items: [

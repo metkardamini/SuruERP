@@ -19,10 +19,13 @@ import { ProductionDashboard } from './pages/production/ProductionDashboard';
 import { ProductionQueue } from './pages/production/ProductionQueue';
 import { QcDashboard } from './pages/qc/QcDashboard';
 import { Rework } from './pages/qc/Rework';
+import { RawMaterial } from './pages/rm/RawMaterial';
+import { Procurement } from './pages/rm/Procurement';
+import { Inward } from './pages/rm/Inward';
 
 const READY: Record<string, ReactElement> = {
   '/': <Home />, '/customers': <Customers />, '/admin': <AdminHub />, '/staff': <StaffMaster />, '/vendors': <Vendors />,
-  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />, '/qc': <QcDashboard />, '/rework': <Rework />,
+  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />, '/qc': <QcDashboard />, '/rework': <Rework />, '/raw-material': <RawMaterial />, '/procurement': <Procurement />, '/inward': <Inward />,
 };
 
 export function App() {
