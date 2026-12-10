@@ -4,13 +4,13 @@ import { api } from '../../lib/api';
 import { useToast } from '../../lib/toast';
 
 type QueueItem = {
-  checkpoint: 'stage' | 'outsourced_return' | 'final' | 'rm_lot' | 'fg_batch'; subjectId: string; title: string; orderId: string | null; itemCode: string; description: string;
+  checkpoint: 'stage' | 'outsourced_return' | 'final' | 'fg_release' | 'rm_lot' | 'fg_batch'; subjectId: string; title: string; orderId: string | null; itemCode: string; description: string;
   customer: string | null; qty: number; unit: string; vendor: string | null; heatNo?: string; grnRef?: string; tcPending?: boolean; since: string | null; canRework: boolean;
 };
 type History = { id: string; at: string; checkpoint: string; orderId: string | null; rmLotId: string | null; inspected: number; passed: number; failed: number; result: string; reason: string; disposition: string | null; inspector: string };
 const KIND: Record<string, { label: string; style: React.CSSProperties }> = {
   stage: { label: 'Stage QC', style: { background: '#E6F1FB', color: '#185FA5' } }, outsourced_return: { label: 'Vendor return', style: { background: '#FFF3E0', color: '#854F0B' } },
-  final: { label: 'Final', style: { background: '#EEEDFE', color: '#534AB7' } }, rm_lot: { label: 'Inward RM', style: { background: '#E1F5EE', color: '#0F6E56' } }, fg_batch: { label: 'FG batch', style: { background: '#EAF3DE', color: '#27500A' } },
+  final: { label: 'Final', style: { background: '#EEEDFE', color: '#534AB7' } }, fg_release: { label: 'FG release', style: { background: '#EEEDFE', color: '#534AB7' } }, rm_lot: { label: 'Inward RM', style: { background: '#E1F5EE', color: '#0F6E56' } }, fg_batch: { label: 'FG batch', style: { background: '#EAF3DE', color: '#27500A' } },
 };
 const fmt = (d: string | null) => (d ? new Date(d.length === 10 ? d + 'T00:00:00' : d).toLocaleString('en-IN', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 
@@ -22,7 +22,7 @@ export function QcDashboard() {
   const [kind, setKind] = useState<string>('');
   const [open, setOpen] = useState<QueueItem | null>(null);
   const items = queue.data ?? [];
-  const rows = items.filter((x) => !kind || x.checkpoint === kind || (kind === 'stage' && x.checkpoint === 'outsourced_return'));
+  const rows = items.filter((x) => !kind || x.checkpoint === kind || (kind === 'stage' && x.checkpoint === 'outsourced_return') || (kind === 'final' && x.checkpoint === 'fg_release'));
   const n = (k: string[]) => items.filter((x) => k.includes(x.checkpoint)).length;
   const tile = (k: string, label: string, cnt: number) => (
     <div className={'tile' + (kind === k ? ' yellow' : '')} role="button" aria-label={`${label} tile`} style={{ padding: '12px 14px', cursor: 'pointer' }} onClick={() => { setTab('queue'); setKind(kind === k ? '' : k); }}>
@@ -38,7 +38,7 @@ export function QcDashboard() {
         </div>
       </div>
       <div className="g4" style={{ marginBottom: 14 }}>
-        {tile('stage', 'Stage / vendor return', n(['stage', 'outsourced_return']))}{tile('final', 'Final inspection', n(['final']))}{tile('rm_lot', 'Inward RM', n(['rm_lot']))}{tile('fg_batch', 'FG batches', n(['fg_batch']))}
+        {tile('stage', 'Stage / vendor return', n(['stage', 'outsourced_return']))}{tile('final', 'Final inspection', n(['final', 'fg_release']))}{tile('rm_lot', 'Inward RM', n(['rm_lot']))}{tile('fg_batch', 'FG batches', n(['fg_batch']))}
       </div>
       {(queue.error || hist.error) && <div className="serr show" role="alert">{((queue.error || hist.error) as Error).message}</div>}
       {tab === 'queue' ? (

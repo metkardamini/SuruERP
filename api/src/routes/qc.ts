@@ -47,6 +47,12 @@ qcRoutes.get('/queue', async (req, res, next) => {
       items.push({ checkpoint: 'final', subjectId: o.id, title: 'Final inspection', orderId: o.id, itemCode: o.customer_item_no, description: o.description, customer: o.customer,
         qty: made, unit: o.unit, vendor: null, since: o.updated_at, canRework: true });
     }
+    // FG reserved from stock at acceptance must pass a final inspection before it can be dispatched (BR-FG-007).
+    for (const o of ((ord.data as Row[]) ?? []).filter((x) => !['cancelled', 'closed', 'dispatched', 'on_hold'].includes(x.status))) {
+      const open = Number(o.extra?.fg_from_stock ?? 0) - Number(o.extra?.fg_stock_released ?? 0);
+      if (open > 0) items.push({ checkpoint: 'fg_release', subjectId: o.id, title: 'Final inspection — FG from stock', orderId: o.id, itemCode: o.customer_item_no,
+        description: o.description, customer: o.customer, qty: open, unit: o.unit, vendor: null, since: o.created_at, canRework: false });
+    }
     for (const l of ((lots.data as Row[]) ?? []).filter((x) => ['awaiting_inspection', 'tc_pending'].includes(x.status))) {
       const s = stockBy.get(l.rm_stock_id);
       items.push({ checkpoint: 'rm_lot', subjectId: l.id, title: l.status === 'tc_pending' ? 'Inward inspection — test certificate pending' : 'Inward inspection', orderId: null,

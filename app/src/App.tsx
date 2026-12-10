@@ -2,7 +2,7 @@ import type { ReactElement } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { useAuth } from './auth/AuthContext';
 import { AppShell } from './layout/AppShell';
-import { HUB_PAGES, NAV } from './layout/nav';
+import { HUB_PAGES, NAV, allowed } from './layout/nav';
 import { Login } from './pages/Login';
 import { Home } from './pages/Home';
 import { Customers } from './pages/Customers';
@@ -22,10 +22,12 @@ import { Rework } from './pages/qc/Rework';
 import { RawMaterial } from './pages/rm/RawMaterial';
 import { Procurement } from './pages/rm/Procurement';
 import { Inward } from './pages/rm/Inward';
+import { FinishedGoods } from './pages/fg/FinishedGoods';
+import { Dispatch } from './pages/fg/Dispatch';
 
 const READY: Record<string, ReactElement> = {
   '/': <Home />, '/customers': <Customers />, '/admin': <AdminHub />, '/staff': <StaffMaster />, '/vendors': <Vendors />,
-  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />, '/qc': <QcDashboard />, '/rework': <Rework />, '/raw-material': <RawMaterial />, '/procurement': <Procurement />, '/inward': <Inward />,
+  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />, '/qc': <QcDashboard />, '/rework': <Rework />, '/raw-material': <RawMaterial />, '/procurement': <Procurement />, '/inward': <Inward />, '/finished-goods': <FinishedGoods />, '/dispatch': <Dispatch />,
 };
 
 export function App() {
@@ -37,7 +39,7 @@ export function App() {
       <Routes>
         <Route element={<AppShell />}>
           {[...NAV.flatMap((g) => g.items), ...HUB_PAGES].map((i) => (
-            <Route key={i.path} path={i.path} element={i.area && !can(i.area) ? <ComingSoon title="Not available for your role" /> : READY[i.path] ?? <ComingSoon title={i.label} />} />
+            <Route key={i.path} path={i.path} element={!allowed(i, can, me?.staff.role ?? '') ? <ComingSoon title="Not available for your role" /> : READY[i.path] ?? <ComingSoon title={i.label} />} />
           ))}
           <Route path="*" element={<ComingSoon title="Page not found" />} />
         </Route>

@@ -1,5 +1,7 @@
 // The menu, exactly as the original ERP sidebar: groups, icons (Tabler), and the permission area that opens each item.
-export type NavItem = { path: string; label: string; icon: string; area?: string; ready?: boolean };
+export type NavItem = { path: string; label: string; icon: string; area?: string; roles?: string[]; ready?: boolean };
+/** Whether a menu item opens for this person: by permission area, or by role for role-only screens (Dispatch). */
+export const allowed = (i: NavItem, can: (a: string) => boolean, role: string) => (!i.area && !i.roles) || (!!i.area && can(i.area)) || (!!i.roles && i.roles.includes(role));
 export type NavGroup = { key: string; title?: string; items: NavItem[] };
 
 export const NAV: NavGroup[] = [
@@ -10,6 +12,7 @@ export const NAV: NavGroup[] = [
   { key: 'orders', title: 'Production Management', items: [
     { path: '/production', label: 'Production dashboard', icon: 'ti-clipboard-list', area: 'proddash', ready: true },
     { path: '/production-queue', label: 'Production queue', icon: 'ti-list-numbers', area: 'prodqueue', ready: true },
+    { path: '/dispatch', label: 'Dispatch', icon: 'ti-truck', roles: ['admin', 'dispatch', 'prodmgr', 'ppc'], ready: true },
   ] },
   { key: 'procurement', title: 'Procurement Management', items: [
     { path: '/procurement', label: 'Procurement', icon: 'ti-shopping-cart', area: 'procurement', ready: true },
@@ -20,7 +23,7 @@ export const NAV: NavGroup[] = [
     { path: '/products', label: 'Product master', icon: 'ti-box', area: 'productdata', ready: true },
   ] },
   { key: 'inventory', title: 'Inventory', items: [
-    { path: '/finished-goods', label: 'Finished Goods', icon: 'ti-box', area: 'fgtools' },
+    { path: '/finished-goods', label: 'Finished Goods', icon: 'ti-box', area: 'fgtools', ready: true },
     { path: '/raw-material', label: 'Raw Material Inventory', icon: 'ti-package', area: 'rminv', ready: true },
     { path: '/tools', label: 'Tools', icon: 'ti-tools', area: 'fgtools' },
   ] },

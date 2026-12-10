@@ -43,7 +43,13 @@ export function makeFakeDb() {
     ],
     rm_movements: [{ id: 'RMV-1', rm_stock_id: 'STK-0001', rm_lot_id: null, type: 'opening', qty: 120, unit: 'kg', order_id: null, rm_order_id: null, reason: 'Opening stock', moved_at: '2026-12-01T05:00:00Z' }],
     rm_orders: [],
-    fg_stock_balance: [{ fg_item_id: 'INV-0001', part_no: 'DEMO-PRD-001', code_norm: 'demoprd001', name: 'Demo Product 1', uom: 'Nos', on_hand: 40, allocated: 10, available: 30 }],
+    fg_inventory: [{ id: 'INV-0001', part_no: 'DEMO-PRD-001', name: 'Demo Product 1', uom: 'Nos', min_qty: 5, location: 'FG-R1' }],
+    fg_movements: [
+      { id: 'FGM-1', fg_item_id: 'INV-0001', fg_batch_id: null, type: 'opening', qty: 40, order_id: null, dispatch_id: null, reason: 'Opening stock', moved_at: '2026-12-01T05:00:00Z' },
+      { id: 'FGM-2', fg_item_id: 'INV-0001', fg_batch_id: null, type: 'allocate', qty: 10, order_id: 'ORD-OLD', dispatch_id: null, reason: 'Reserved', moved_at: '2026-12-01T06:00:00Z' },
+    ],
+    dispatches: [],
+    dispatch_lines: [],
     purchase_orders: [{ id: 'PO-0001', po_no: '4500001', customer_id: 'CUS-001', customer_name: 'Demo Customer 1', po_date: '2026-12-01', due_date: '2026-12-31', plant_no: null, source: 'manual', status: 'open', is_re_received: false, re_received_from_id: null, extra: {}, created_at: '2026-12-01T05:00:00Z', version: 1 }],
     po_items: [
       { id: 'POI-0001', po_id: 'PO-0001', line_no: 10, item_code: 'DEMO-PRD-001', material: null, description: 'Demo Product 1', qty: 20, unit: 'Nos', value: null, delivery_date: '2026-12-31', status: 'pending', qty_dispatched: 0, order_id: null, extra: { price: 0 }, version: 1 },
@@ -73,6 +79,7 @@ export function makeFakeDb() {
     stages_master: (s) => can(s, 'productdata'),
     rm_stock: (s) => can(s, 'rminv') || can(s, 'inward') || can(s, 'prodqueue'),
     rm_orders: (s) => can(s, 'procurement') || can(s, 'inward') || can(s, 'prodqueue') || can(s, 'qc'),
+    dispatches: (s) => ['admin', 'dispatch'].includes(s.role),
     products: (s) => can(s, 'productdata') || can(s, 'poinbox'), bom_entries: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     routings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     purchase_orders: (s) => can(s, 'poinbox'), po_items: (s) => can(s, 'poinbox'),
@@ -95,6 +102,19 @@ export function makeFakeDb() {
     const nxt = tables.order_stages.find((x) => x.order_id === o.id && x.seq === seq + 1);
     if (nxt) nxt.qty_in = good; else o.status = 'awaiting_final_qc';
   };
+  const views_fg = () => tables.fg_inventory.map((x) => {
+    const ms = tables.fg_movements.filter((m) => m.fg_item_id === x.id);
+    const onh = ms.filter((m) => !['allocate', 'deallocate'].includes(m.type)).reduce((n, m) => n + Number(m.qty), 0);
+    const al = ms.filter((m) => ['allocate', 'deallocate'].includes(m.type)).reduce((n, m) => n + Number(m.qty), 0);
+    return { fg_item_id: x.id, code_norm: normCode(x.part_no), on_hand: onh, allocated: al, available: onh - al };
+  });
+  const fgItemFor = (code: string) => {
+    let f = tables.fg_inventory.find((x) => normCode(x.part_no) === normCode(code));
+    if (!f) { f = { id: `INV-${String(tables.fg_inventory.length + 1).padStart(4, '0')}`, part_no: code, name: code, uom: 'Nos', min_qty: null, location: null }; tables.fg_inventory.push(f); }
+    return f.id as string;
+  };
+  const fgMv = (fg_item_id: string, type: string, qty: number, order_id: string | null, reason: string, dispatch_id: string | null = null) =>
+    tables.fg_movements.push({ id: `FGM-${tables.fg_movements.length + 1}`, fg_item_id, fg_batch_id: null, type, qty, order_id, dispatch_id, reason, moved_at: new Date(Date.now() + tables.fg_movements.length).toISOString() });
   const mv = (rm_stock_id: string, rm_lot_id: string | null, type: string, qty: number, order_id: string | null, reason: string) =>
     tables.rm_movements.push({ id: `RMV-${tables.rm_movements.length + 1}`, rm_stock_id, rm_lot_id: rm_lot_id ?? null, type, qty, unit: 'kg', order_id, rm_order_id: null, reason, moved_at: new Date(Date.now() + tables.rm_movements.length).toISOString() });
   const factory = (token?: string): Db => {
@@ -135,7 +155,7 @@ export function makeFakeDb() {
         if (name === 'set_fg_override') { it.extra = { ...it.extra, fg_override_reason: args.p_reason }; return { data: null, error: null }; }
         if (name === 'discuss_po_line') { if (it.status !== 'pending') return refuse('BAD_STATE', 'Only a pending line can go to discussion.'); it.status = 'discussing'; it.extra = { ...it.extra, discussion: args.p_note }; return { data: null, error: null }; }
         if (name === 'discard_po_line') { it.status = 'discarded'; it.extra = { ...it.extra, discardReason: args.p_reason }; return { data: null, error: null }; }
-        const free = tables.fg_stock_balance.filter((b) => b.code_norm === it.code_norm).reduce((n, b) => n + b.available, 0);
+        const free = views_fg().filter((b) => b.code_norm === it.code_norm).reduce((n, b) => n + b.available, 0);
         const fgq = Number(args.p_fg_qty ?? 0);
         if (fgq > free) return refuse('FG_SHORT', `Only ${free} available in finished goods for ${it.item_code}.`);
         if (fgq < Math.min(free, it.qty) && !it.extra?.fg_override_reason) return refuse('FG_OVERRIDE_REASON', `${Math.min(free, it.qty)} are free in finished goods. Record a reason (FG override) to manufacture instead of using them.`);
@@ -146,7 +166,7 @@ export function makeFakeDb() {
         tables.orders.push({ id: oid, process_order_id: `${po.po_no}-${it.line_no}`, po_id: it.po_id, po_item_id: it.id, po_no: po.po_no, customer: po.customer_name, customer_item_no: it.item_code,
           description: it.description, part_type: 'single', qty: it.qty, unit: it.unit, fg_qty: fgq, mfg_qty: it.qty - fgq, mfg_type: args.p_type, vendor: null, rm_supply: args.p_rm_supply ?? null,
           batch_id: `B-${oid}`, delivery_date: it.delivery_date, due_date: po.due_date, express: !!args.p_express, prod_started: false, qty_dispatched: 0, waiting_on_rm: false,
-          linked_from_order: null, status: fgq >= it.qty ? 'ready_for_dispatch' : 'accepted', extra: {}, created_at: new Date().toISOString(), version: 1 });
+          linked_from_order: null, status: fgq >= it.qty ? 'ready_for_dispatch' : 'accepted', extra: fgq > 0 ? { fg_from_stock: fgq } : {}, fg_qty_released: 0, created_at: new Date().toISOString(), version: 1 });
         const mfg = it.qty - fgq;
         if (mfg > 0) {
           const st = args.p_type === 'outsourced' ? [{ stage_name: 'Outsourced', type: 'outsourced', vendor_id: args.p_vendor_id, qc_after: true }] : (args.p_stages ?? []);
@@ -155,6 +175,7 @@ export function makeFakeDb() {
             qc_after: !!x.qc_after || x.type === 'outsourced', qc_status: null, qty_in: i === 0 ? mfg : 0, qty_good: 0, qty_rejected: 0, qty_rework: 0, started_at: null, finished_at: null,
             sent_on: null, expected_return: x.expected_return ?? args.p_return_date ?? null, returned_on: null, notes: null }));
         }
+        if (fgq > 0) fgMv(fgItemFor(it.item_code), 'allocate', fgq, oid, 'Reserved at PO acceptance');
         log(oid, null, 'accepted', `${it.item_code} × ${it.qty}`);
         it.status = 'accepted'; it.order_id = oid; return { data: oid, error: null };
       }
@@ -234,7 +255,18 @@ export function makeFakeDb() {
           const o = order(args.p_subject_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
           if (o.status !== 'awaiting_final_qc') return refuse('BAD_STATE', 'This order is not waiting for final inspection.');
           rec(o, { subject_type: 'final', checkpoint: 'Final inspection' }); fail(o);
-          o.status = 'ready_for_dispatch'; o.fg_qty = Number(o.fg_qty) + p; return { data: qci, error: null };
+          o.status = 'ready_for_dispatch'; o.fg_qty = Number(o.fg_qty) + p; o.fg_qty_released = Number(o.fg_qty_released ?? 0) + p;
+          if (p > 0) { const fi = fgItemFor(o.customer_item_no); fgMv(fi, 'production_in', p, o.id, 'Final inspection passed'); fgMv(fi, 'allocate', p, o.id, 'Reserved for its order'); }
+          return { data: qci, error: null };
+        }
+        if (args.p_checkpoint === 'fg_release') {
+          const o = order(args.p_subject_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
+          const open = Number(o.extra.fg_from_stock ?? 0) - Number(o.extra.fg_stock_released ?? 0);
+          if (open <= 0) return refuse('NOTHING_TO_RELEASE', 'No stock FG on this order is waiting for final inspection.');
+          if (p + f > open) return refuse('QTY_MISMATCH', `Passed + failed must be between 1 and the ${open} stock FG waiting.`);
+          rec(o, { subject_type: 'final', checkpoint: 'Final inspection — FG from stock' });
+          o.fg_qty_released = Number(o.fg_qty_released ?? 0) + p; o.extra = { ...o.extra, fg_stock_released: Number(o.extra.fg_stock_released ?? 0) + p + f };
+          return { data: qci, error: null };
         }
         if (args.p_checkpoint === 'rm_lot') {
           const l = tables.rm_lots.find((x) => x.id === args.p_subject_id); if (!l) return refuse('NOT_FOUND', 'GRN lot not found.');
@@ -308,6 +340,72 @@ export function makeFakeDb() {
         if (o.extra.sim_still_short) return refuse('RM_STILL_SHORT', 'Still short: 5 kg of SS316 round 40. Wait for the GRN to pass inspection.');
         o.waiting_on_rm = false; o.status = 'accepted'; return { data: null, error: null };
       }
+      // FG and dispatch business functions (simplified mirror of 016).
+      const fgBal = (code: string) => (views_fg().find((b) => b.code_norm === normCode(code)) ?? { on_hand: 0, allocated: 0, available: 0 });
+      if (name === 'add_fg') {
+        if (!can(me, 'fgtools') && !can(me, 'prodqueue')) return refuse('NOT_ALLOWED', 'You cannot take finished goods into stock.');
+        const fi = fgItemFor(args.p_part_no);
+        const id = `FGB-${String(tables.fg_batches.length + 1).padStart(5, '0')}`;
+        const opening = args.p_source === 'opening';
+        tables.fg_batches.push({ id, batch_no: `${args.p_part_no}-${opening ? 'FG' : 'B'}${tables.fg_batches.length + 1}`, fg_item_id: fi, part_no: args.p_part_no, source: args.p_source, order_id: args.p_order_id, heat_no: args.p_heat_no, qty_produced: Number(args.p_qty), qc_status: opening ? 'not_required' : 'pending', bin: args.p_bin, vendor_or_operator: args.p_vendor_or_operator, created_at: new Date().toISOString() });
+        if (opening) fgMv(fi, 'opening', Number(args.p_qty), null, args.p_reason);
+        return { data: id, error: null };
+      }
+      if (name === 'adjust_fg_stock') {
+        if (!can(me, 'fgtools')) return refuse('NOT_ALLOWED', 'Only FG / tools roles can correct FG stock.');
+        const f = tables.fg_inventory.find((x) => x.id === args.p_fg_item_id); if (!f) return refuse('NOT_FOUND', 'FG item not found.');
+        const b = fgBal(f.part_no);
+        if (b.on_hand + Number(args.p_qty) < 0) return refuse('NEGATIVE_STOCK', `Only ${b.on_hand} in stock; it cannot go below zero.`);
+        if (b.on_hand + Number(args.p_qty) < b.allocated) return refuse('RESERVED', `${b.allocated} are reserved for orders; release them first.`);
+        fgMv(f.id, args.p_scrap ? 'scrap' : 'adjustment', Number(args.p_qty), null, args.p_reason); return { data: null, error: null };
+      }
+      if (name === 'create_dispatch') {
+        if (!['admin', 'dispatch'].includes(me.role)) return refuse('NOT_ALLOWED', 'Only the dispatch team can create dispatches.');
+        let cust: string | null = null;
+        for (const l of args.p_lines) {
+          const o = order(l.order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
+          if (!['ready_for_dispatch', 'partially_dispatched'].includes(o.status)) return refuse('BAD_STATE', `Order ${o.id} is not ready for dispatch (${o.status}).`);
+          const drafted = tables.dispatch_lines.filter((x) => x.order_id === o.id && tables.dispatches.find((d) => d.id === x.dispatch_id)?.status === 'draft').reduce((n, x) => n + x.qty, 0);
+          if (Number(l.qty) + drafted > Number(o.fg_qty_released ?? 0) - Number(o.qty_dispatched)) return refuse('NOT_RELEASED', `Order ${o.id} has only ${Math.max(Number(o.fg_qty_released ?? 0) - o.qty_dispatched - drafted, 0)} passed final inspection and not yet on a shipment.`);
+          const c = tables.purchase_orders.find((p) => p.id === o.po_id)?.customer_id ?? null;
+          if (cust && c !== cust) return refuse('MIXED_CUSTOMERS', `One shipment goes to one customer: order ${o.id} is for another customer.`);
+          cust = c;
+        }
+        const id = `DSP-${String(tables.dispatches.length + 1).padStart(4, '0')}`;
+        const o0 = order(args.p_lines[0].order_id)!;
+        tables.dispatches.push({ id, customer_id: cust, customer_name: o0.customer, ship_to: args.p_ship_to, status: 'draft', invoice_no: args.p_invoice_no, invoice_date: args.p_invoice_date, vehicle_no: args.p_vehicle_no, transporter: args.p_transporter, lr_no: args.p_lr_no, documents: [], extra: {}, created_at: new Date(Date.now() + tables.dispatches.length).toISOString(), version: 1 });
+        for (const l of args.p_lines) { const o = order(l.order_id)!; tables.dispatch_lines.push({ id: `DSL-${tables.dispatch_lines.length + 1}`, dispatch_id: id, order_id: o.id, po_item_id: o.po_item_id, part_no: o.customer_item_no, description: o.description, qty: Number(l.qty), unit: o.unit }); }
+        return { data: id, error: null };
+      }
+      if (['confirm_dispatch', 'freeze_dispatch', 'reverse_dispatch'].includes(name)) {
+        if (!['admin', 'dispatch'].includes(me.role)) return refuse('NOT_ALLOWED', 'Only the dispatch team can do this.');
+        const d = tables.dispatches.find((x) => x.id === args.p_dispatch_id); if (!d) return refuse('NOT_FOUND', 'Dispatch not found.');
+        const lines = tables.dispatch_lines.filter((x) => x.dispatch_id === d.id);
+        if (name === 'confirm_dispatch') {
+          if (d.status !== 'draft') return refuse('BAD_STATE', `This dispatch is already ${d.status}.`);
+          if (!d.invoice_no) return refuse('NO_INVOICE', 'Enter the invoice number before dispatching.');
+          for (const l of lines) {
+            const o = order(l.order_id)!; const b = fgBal(o.customer_item_no);
+            if (b.on_hand < l.qty) return refuse('FG_SHORT', `Only ${b.on_hand} in finished goods for ${o.customer_item_no}.`);
+          }
+          for (const l of lines) {
+            const o = order(l.order_id)!; const fi = fgItemFor(o.customer_item_no);
+            fgMv(fi, 'dispatch_out', -l.qty, o.id, 'Dispatched', d.id); fgMv(fi, 'deallocate', -l.qty, o.id, 'Dispatched', d.id);
+            o.qty_dispatched = Number(o.qty_dispatched) + l.qty; o.status = o.qty_dispatched >= o.qty ? 'dispatched' : 'partially_dispatched';
+            const it = tables.po_items.find((x) => x.id === o.po_item_id); if (it) { it.qty_dispatched += l.qty; if (it.qty_dispatched >= it.qty) it.status = 'dispatched'; }
+          }
+          d.status = 'dispatched'; d.dispatched_on = '2026-12-10'; return { data: null, error: null };
+        }
+        if (name === 'freeze_dispatch') {
+          if (d.status !== 'dispatched') return refuse('BAD_STATE', 'Only a dispatched shipment can be frozen.');
+          if (!(d.documents ?? []).length) return refuse('NO_DOCUMENTS', 'Upload the dispatch documents before freezing.');
+          d.status = 'frozen'; d.frozen_at = new Date().toISOString(); return { data: null, error: null };
+        }
+        if (d.status === 'frozen') return refuse('FROZEN', 'A frozen dispatch is read-only and cannot be reversed.');
+        if (d.status !== 'dispatched') return refuse('BAD_STATE', 'Only a dispatched shipment can be reversed.');
+        for (const l of lines) { const o = order(l.order_id)!; const fi = fgItemFor(o.customer_item_no); fgMv(fi, 'customer_return', l.qty, o.id, 'Dispatch reversed', d.id); fgMv(fi, 'allocate', l.qty, o.id, 'Dispatch reversed', d.id); o.qty_dispatched -= l.qty; o.status = o.qty_dispatched > 0 ? 'partially_dispatched' : 'ready_for_dispatch'; }
+        d.status = 'cancelled'; d.extra = { reverse_reason: args.p_reason }; return { data: null, error: null };
+      }
       if (['hold_order', 'resume_order', 'cancel_order', 'order_cancel_impact'].includes(name)) {
         if (!planner) return refuse('NOT_ALLOWED', 'Only Admin, Production Manager or PPC can do this.');
         const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
@@ -329,6 +427,12 @@ export function makeFakeDb() {
         const sum = (f: (m: Row) => boolean) => tables.rm_movements.filter(f).reduce((n, m) => n + Number(m.qty), 0);
         const views: Record<string, () => Row[]> = {
           rm_stock_balance: () => tables.rm_stock.map((x) => { const on = sum((m) => m.rm_stock_id === x.id); return { rm_stock_id: x.id, part_no: x.part_no, code_norm: normCode(x.part_no), name: x.name, uom: x.uom, min_qty: x.min_qty, on_hand: on, below_min: on < Number(x.min_qty ?? 0) }; }),
+          fg_stock_balance: () => tables.fg_inventory.map((x) => {
+            const ms = tables.fg_movements.filter((m) => m.fg_item_id === x.id);
+            const onh = ms.filter((m) => !['allocate', 'deallocate'].includes(m.type)).reduce((n, m) => n + Number(m.qty), 0);
+            const al = ms.filter((m) => ['allocate', 'deallocate'].includes(m.type)).reduce((n, m) => n + Number(m.qty), 0);
+            return { fg_item_id: x.id, part_no: x.part_no, code_norm: normCode(x.part_no), name: x.name, uom: x.uom, min_qty: x.min_qty, on_hand: onh, allocated: al, available: onh - al };
+          }),
           rm_lot_balance: () => tables.rm_lots.map((l) => ({ rm_lot_id: l.id, rm_stock_id: l.rm_stock_id, heat_no: l.heat_no, status: l.status, unit: l.unit, on_hand: sum((m) => m.rm_lot_id === l.id) })),
         };
         const t = views[table] ? views[table]() : tables[table];
