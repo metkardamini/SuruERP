@@ -427,6 +427,24 @@ export function makeFakeDb() {
         }
         return { data: null, error: null };
       }
+      if (['allocate_fg', 'deallocate_fg'].includes(name)) {
+        if (!can(me, 'poinbox') && !can(me, 'fgtools')) return refuse('NOT_ALLOWED', 'You cannot reserve finished goods.');
+        if (!String(args.p_reason ?? '').trim()) return refuse('NO_REASON', 'Enter the reason.');
+        const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
+        const alloc = tables.fg_movements.filter((m) => m.order_id === o.id && ['allocate', 'deallocate'].includes(m.type)).reduce((n, m) => n + m.qty, 0);
+        const qty = Number(args.p_qty);
+        if (name === 'allocate_fg') {
+          const need = o.qty - o.qty_dispatched - alloc; if (!(qty > 0) || qty > need) return refuse('QTY_MISMATCH', `This order needs only ${Math.max(need, 0)} more.`);
+          const b = views_fg().find((x) => x.code_norm === normCode(o.customer_item_no)); if (!b || b.available < qty) return refuse('FG_SHORT', `Only ${b?.available ?? 0} free in finished goods.`);
+          fgMv(b.fg_item_id, 'allocate', qty, o.id, 'Manual allocation: ' + args.p_reason); o.fg_qty = Number(o.fg_qty) + qty; o.extra = { ...o.extra, fg_from_stock: Number(o.extra?.fg_from_stock ?? 0) + qty };
+        } else {
+          const free = alloc - Math.max(Number(o.fg_qty_released ?? 0) - o.qty_dispatched, 0); if (!(qty > 0) || qty > free) return refuse('QTY_MISMATCH', `Only ${Math.max(free, 0)} can be released (the rest is cleared for dispatch).`);
+          const fi = tables.fg_movements.filter((m) => m.order_id === o.id && m.type === 'allocate').pop()!.fg_item_id;
+          fgMv(fi, 'deallocate', -qty, o.id, 'Released: ' + args.p_reason); o.fg_qty = Math.max(Number(o.fg_qty) - qty, 0); o.extra = { ...o.extra, fg_from_stock: Math.max(Number(o.extra?.fg_from_stock ?? 0) - qty, 0) };
+        }
+        log(o.id, 'FG', name === 'allocate_fg' ? 'fg_allocated' : 'fg_deallocated', `${qty} — ${args.p_reason}`);
+        return { data: null, error: null };
+      }
       if (['hold_order', 'resume_order', 'cancel_order', 'order_cancel_impact'].includes(name)) {
         if (!planner) return refuse('NOT_ALLOWED', 'Only Admin, Production Manager or PPC can do this.');
         const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');

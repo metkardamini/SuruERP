@@ -79,3 +79,18 @@ describe('dispatch', () => {
     expect((await request(app).post('/api/dispatches').set(staff).send({ lines: [{ orderId: 'ORD-00001', qty: 1 }] })).status).toBe(403);
   });
 });
+
+describe('manual FG reservation', () => {
+  it('FG9 reserve free FG for an order and release it, with reasons', async () => {
+    const acc = await request(app).post('/api/po-lines/POI-0001/accept').set(admin).send({ type: 'inhouse', stages: [{ stageName: 'Cutting' }], fgOverrideReason: 'Customer wants fresh make' });
+    expect(acc.status, JSON.stringify(acc.body)).toBeLessThan(300);
+    const id = (await request(app).get('/api/orders').set(admin)).body[0].id;
+    expect((await request(app).post(`/api/fg-orders/${id}/allocate`).set(admin).send({ qty: 5 })).status).toBe(400);
+    expect((await request(app).post(`/api/fg-orders/${id}/allocate`).set(admin).send({ qty: 50, reason: 'x' })).body.error.code).toBe('qty_mismatch');
+    expect((await request(app).post(`/api/fg-orders/${id}/allocate`).set(admin).send({ qty: 5, reason: 'Use stock' })).status).toBe(204);
+    expect((await request(app).get('/api/fg').set(admin)).body[0]).toMatchObject({ reserved: 15, free: 25 });
+    expect((await request(app).post(`/api/fg-orders/${id}/deallocate`).set(admin).send({ qty: 9, reason: 'x' })).body.error.code).toBe('qty_mismatch');
+    expect((await request(app).post(`/api/fg-orders/${id}/deallocate`).set(admin).send({ qty: 5, reason: 'Made instead' })).status).toBe(204);
+    expect((await request(app).get('/api/fg').set(admin)).body[0]).toMatchObject({ reserved: 10, free: 30 });
+  });
+});

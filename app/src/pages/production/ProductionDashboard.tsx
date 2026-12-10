@@ -87,6 +87,7 @@ export function ProductionDashboard() {
 }
 
 export function OrderWindow({ id, onClose }: { id: string; onClose: () => void }) {
+  const [fg, setFg] = useState<'allocate' | 'deallocate' | 'build' | null>(null);
   const { can, me } = useAuth();
   const toast = useToast(); const qc = useQueryClient();
   const d = useQuery({ queryKey: ['order', id], queryFn: () => api<OrderDetail>(`/orders/${id}`) });
@@ -134,6 +135,13 @@ export function OrderWindow({ id, onClose }: { id: string; onClose: () => void }
                 {can('poinbox') && <button className="btn danger" onClick={() => setAsk('cancel')}><i className="ti ti-x" /> Cancel order</button>}
               </div>
             )}
+            {!['cancelled', 'dispatched', 'closed'].includes(o.status) && (can('poinbox') || can('fgtools') || (o.partType === 'assembly' && planner)) && (
+              <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', margin: '0 0 12px' }}>
+                {(can('poinbox') || can('fgtools')) && o.qtyDispatched < o.qty && <button className="btn" onClick={() => setFg('allocate')}><i className="ti ti-box" /> Reserve FG</button>}
+                {(can('poinbox') || can('fgtools')) && o.fgQty > 0 && <button className="btn" onClick={() => setFg('deallocate')}>Release FG</button>}
+                {o.partType === 'assembly' && planner && <button className="btn" onClick={() => setFg('build')}><i className="ti ti-puzzle" /> Build assemblies</button>}
+              </div>
+            )}
             <div style={{ fontSize: 11, fontWeight: 700, textTransform: 'uppercase', color: '#888', margin: '14px 0 8px' }}>Activity</div>
             <div className="panel" style={{ padding: '6px 12px' }}>
               {!o.log.length && <div style={{ fontSize: 12, color: '#888', padding: 6 }}>No activity yet.</div>}
@@ -143,6 +151,7 @@ export function OrderWindow({ id, onClose }: { id: string; onClose: () => void }
         )}
         {ask === 'start' && o && <StartProduction orderId={o.id} itemCode={o.itemCode} onClose={() => setAsk(null)} />}
         {(ask === 'hold' || ask === 'cancel') && o && <HoldCancel order={o} kind={ask} onClose={() => setAsk(null)} />}
+        {fg && o && <FgAction order={o} kind={fg} onClose={() => setFg(null)} />}
       </div>
     </div>
   );
@@ -170,6 +179,31 @@ function HoldCancel({ order, kind, onClose }: { order: OrderDetail; kind: 'hold'
         <div className="fg"><label>Reason <span className="req">*</span></label><input aria-label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} /></div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Back</button>
           <button className={'btn ' + (kind === 'cancel' ? 'danger' : 'primary')} disabled={go.isPending} onClick={() => { setErr(''); if (!reason.trim()) { setErr('Enter the reason.'); return; } go.mutate(); }}>{kind === 'hold' ? 'Put on hold' : 'Cancel order'}</button></div>
+      </div>
+    </div>
+  );
+}
+
+// Reserve free FG stock for an order, release a reservation (both need a reason, BR-INV-006), or build assemblies from reserved components.
+function FgAction({ order, kind, onClose }: { order: OrderDetail; kind: 'allocate' | 'deallocate' | 'build'; onClose: () => void }) {
+  const toast = useToast(); const qc = useQueryClient();
+  const [f, setF] = useState({ qty: '', reason: '' }); const [err, setErr] = useState('');
+  const title = kind === 'allocate' ? 'Reserve finished goods' : kind === 'deallocate' ? 'Release reserved finished goods' : 'Build assemblies';
+  const go = useMutation({
+    mutationFn: () => api(`/fg-orders/${order.id}/${kind === 'build' ? 'build-assembly' : kind}`, { method: 'POST', body: kind === 'build' ? { qty: Number(f.qty), notes: f.reason } : { qty: Number(f.qty), reason: f.reason } }),
+    onSuccess: () => { for (const k of ['orders', 'order', 'fg', 'fg-ledger', 'qc-queue', 'dispatch-ready']) void qc.invalidateQueries({ queryKey: [k] }); toast(kind === 'allocate' ? `${f.qty} reserved for ${order.id} — it goes through FG release QC before dispatch.` : kind === 'deallocate' ? `${f.qty} released back to free stock.` : `${f.qty} assemblies built for ${order.id}.`); onClose(); },
+    onError: (e) => setErr((e as Error).message),
+  });
+  return (
+    <div className="modal-bg open" role="dialog" aria-label={title}>
+      <div className="modal">
+        <div className="mh"><span className="mt">{title} — {order.id}</span><button className="xb" onClick={onClose}>✕</button></div>
+        <div style={{ fontSize: 11.5, color: '#888', marginBottom: 10 }}>{order.itemCode} · order {order.qty} {order.unit} · reserved FG {order.fgQty} · dispatched {order.qtyDispatched}</div>
+        {err && <div className="serr show" role="alert">{err}</div>}
+        <div className="fr2"><div className="fg"><label>Quantity <span className="req">*</span></label><input aria-label="FG action qty" type="number" min="1" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></div>
+          <div className="fg"><label>{kind === 'build' ? 'Notes' : <>Reason <span className="req">*</span></>}</label><input aria-label="FG action reason" value={f.reason} onChange={(e) => setF({ ...f, reason: e.target.value })} /></div></div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Back</button>
+          <button className="btn primary" disabled={go.isPending} onClick={() => { setErr(''); if (!(Number(f.qty) > 0)) { setErr('Enter a quantity above 0.'); return; } if (kind !== 'build' && !f.reason.trim()) { setErr('Enter the reason.'); return; } go.mutate(); }}>{kind === 'allocate' ? 'Reserve' : kind === 'deallocate' ? 'Release' : 'Build'}</button></div>
       </div>
     </div>
   );

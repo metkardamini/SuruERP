@@ -82,6 +82,13 @@ try:
         pg.screenshot(path='/tmp/shot_dispatch.png')
         pg.goto('http://localhost:4173/sale-orders'); pg.wait_for_selector('#inbox-table >> text=DEMO-PRD-001')
         check('F10 the PO line shows the order part dispatched', 'Part dispatched' in pg.eval_on_selector('#inbox-table tr:has-text("DEMO-PRD-001")', 'e=>e.textContent'))
+        pg.goto('http://localhost:4173/production'); pg.wait_for_selector('.ord-pill')
+        for pill in pg.query_selector_all('.ord-pill'):
+            pill.click(); pg.wait_for_timeout(150)
+            if pg.is_visible('#orders-table >> text=ORD-00001'): break
+        pg.click('#orders-table tr:has-text("ORD-00001")'); pg.wait_for_selector('[role=dialog] >> text=Activity')
+        pg.click('button:has-text("Reserve FG")'); pg.fill('[aria-label="FG action qty"]', '1'); pg.fill('[aria-label="FG action reason"]', 'Top up'); pg.click('[role=dialog][aria-label="Reserve finished goods"] button:text-is("Reserve")')
+        check('F11 manual FG reservation is refused when the order is fully covered', 'needs only 0 more' in pg.wait_for_selector('[aria-label="Reserve finished goods"] [role=alert]').inner_text())
         b.close()
 finally:
     for proc in (api, web):
@@ -90,7 +97,7 @@ finally:
 env = [e for e in errors if 'ERR_TUNNEL' in e or 'ERR_FAILED' in e]
 errors = [e for e in errors if e not in env]
 expected = [e for e in errors if 'status of 400' in e or 'status of 409' in e]
-check('ZERO console errors (besides the 2 refusals the test causes on purpose)', len(errors) == 2 and len(expected) == 2, errors[:8])
+check('ZERO console errors (besides the 3 refusals the test causes on purpose)', len(errors) == 3 and len(expected) == 3, errors[:8])
 failed = [r for r in results if not r[1]]
 print(f'RESULT: {len(results) - len(failed)}/{len(results)} passed')
 sys.exit(1 if failed else 0)
