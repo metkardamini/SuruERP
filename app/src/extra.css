@@ -8,3 +8,5 @@ a.nav{text-decoration:none}
 #pm-table th{word-break:normal;overflow-wrap:normal;hyphens:none}
 #inbox-table td{white-space:normal;overflow:visible;text-overflow:clip}
 #inbox-table th{word-break:normal;overflow-wrap:normal}
+#orders-table td,#prodq-table td{white-space:normal;overflow:visible;text-overflow:clip}
+#orders-table th,#prodq-table th{word-break:normal;overflow-wrap:normal}

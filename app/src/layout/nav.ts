@@ -8,8 +8,8 @@ export const NAV: NavGroup[] = [
     { path: '/sale-orders', label: 'Sale Order Management', icon: 'ti-inbox', area: 'poinbox', ready: true },
   ] },
   { key: 'orders', title: 'Production Management', items: [
-    { path: '/production', label: 'Production dashboard', icon: 'ti-clipboard-list', area: 'proddash' },
-    { path: '/production-queue', label: 'Production queue', icon: 'ti-list-numbers', area: 'prodqueue' },
+    { path: '/production', label: 'Production dashboard', icon: 'ti-clipboard-list', area: 'proddash', ready: true },
+    { path: '/production-queue', label: 'Production queue', icon: 'ti-list-numbers', area: 'prodqueue', ready: true },
   ] },
   { key: 'procurement', title: 'Procurement Management', items: [
     { path: '/procurement', label: 'Procurement', icon: 'ti-shopping-cart', area: 'procurement' },

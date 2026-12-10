@@ -15,10 +15,12 @@ import { OrganizationProfile } from './pages/admin/OrganizationProfile';
 import { RolesPermissions } from './pages/admin/RolesPermissions';
 import { ProductMaster } from './pages/products/ProductMaster';
 import { SaleOrders } from './pages/sales/SaleOrders';
+import { ProductionDashboard } from './pages/production/ProductionDashboard';
+import { ProductionQueue } from './pages/production/ProductionQueue';
 
 const READY: Record<string, ReactElement> = {
   '/': <Home />, '/customers': <Customers />, '/admin': <AdminHub />, '/staff': <StaffMaster />, '/vendors': <Vendors />,
-  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />,
+  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />,
 };
 
 export function App() {

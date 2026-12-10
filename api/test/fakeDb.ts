@@ -47,6 +47,8 @@ export function makeFakeDb() {
       { id: 'POI-0002', po_id: 'PO-0001', line_no: 20, item_code: 'DEMO-PRD-002', material: null, description: 'Demo Product 2', qty: 5, unit: 'Nos', value: null, delivery_date: '2026-12-31', status: 'pending', qty_dispatched: 0, order_id: null, extra: { price: 0 }, version: 1 },
     ],
     orders: [],
+    order_stages: [],
+    activity_log: [],
     company_settings: [{ id: 1, name: 'Suru Industries', short_name: 'S', tagline: 'Precision Manufacturing', address: 'Malegaon MIDC, Sinnar', gst: null, pan: null, phone: null, email: null, brand_color: '#F5C518', version: 1 }],
   };
   const inUse = new Set(['STG-003']); // a stage referenced by an order
@@ -79,6 +81,11 @@ export function makeFakeDb() {
   tables.products.forEach((r) => derive('products', r));
   tables.po_items.forEach((r) => derive('po_items', r));
 
+  const log = (order_id: string | null, stage: string | null, status: string, notes: string | null) => tables.activity_log.push({ at: new Date(Date.now() + tables.activity_log.length).toISOString(), by_name: 'Test', order_id, stage, status, notes });
+  const advance = (o: Row, seq: number, good: number) => {
+    const nxt = tables.order_stages.find((x) => x.order_id === o.id && x.seq === seq + 1);
+    if (nxt) nxt.qty_in = good; else o.status = 'awaiting_final_qc';
+  };
   const factory = (token?: string): Db => {
     // Tokens are either the short test names below or a JWT whose `sub` is the staff ID (browser tests).
     let sub = '';
@@ -123,8 +130,90 @@ export function makeFakeDb() {
         if (args.p_type === 'inhouse' && fgq < it.qty && !(args.p_stages ?? []).length) return refuse('NO_STAGES', 'Select at least one manufacturing stage.');
         if (args.p_type === 'outsourced' && !args.p_vendor_id) return refuse('NO_VENDOR', 'Select a vendor.');
         const oid = `ORD-${String(++counters.ORD).padStart(5, '0')}`;
-        tables.orders.push({ id: oid, po_item_id: it.id, status: fgq >= it.qty ? 'ready_for_dispatch' : 'accepted', qty: it.qty, qty_dispatched: 0, fg_qty: fgq, mfg_qty: it.qty - fgq, mfg_type: args.p_type, batch_id: `B-${oid}`, extra: {} });
+        const po = tables.purchase_orders.find((x) => x.id === it.po_id) ?? {};
+        tables.orders.push({ id: oid, process_order_id: `${po.po_no}-${it.line_no}`, po_id: it.po_id, po_item_id: it.id, po_no: po.po_no, customer: po.customer_name, customer_item_no: it.item_code,
+          description: it.description, part_type: 'single', qty: it.qty, unit: it.unit, fg_qty: fgq, mfg_qty: it.qty - fgq, mfg_type: args.p_type, vendor: null, rm_supply: args.p_rm_supply ?? null,
+          batch_id: `B-${oid}`, delivery_date: it.delivery_date, due_date: po.due_date, express: !!args.p_express, prod_started: false, qty_dispatched: 0, waiting_on_rm: false,
+          linked_from_order: null, status: fgq >= it.qty ? 'ready_for_dispatch' : 'accepted', extra: {}, created_at: new Date().toISOString(), version: 1 });
+        const mfg = it.qty - fgq;
+        if (mfg > 0) {
+          const st = args.p_type === 'outsourced' ? [{ stage_name: 'Outsourced', type: 'outsourced', vendor_id: args.p_vendor_id, qc_after: true }] : (args.p_stages ?? []);
+          st.forEach((x: Row, i: number) => tables.order_stages.push({ id: `OST-${String(tables.order_stages.length + 1).padStart(5, '0')}`, order_id: oid, seq: i + 1, stage_id: x.stage_id ?? null, stage_name: x.stage_name,
+            type: x.type ?? 'inhouse', vendor_id: x.vendor_id ?? null, vendor_name: x.vendor_id ? tables.suppliers.find((v) => v.id === x.vendor_id)?.name : null, status: 'Pending',
+            qc_after: !!x.qc_after || x.type === 'outsourced', qc_status: null, qty_in: i === 0 ? mfg : 0, qty_good: 0, qty_rejected: 0, qty_rework: 0, started_at: null, finished_at: null,
+            sent_on: null, expected_return: x.expected_return ?? args.p_return_date ?? null, returned_on: null, notes: null }));
+        }
+        log(oid, null, 'accepted', `${it.item_code} × ${it.qty}`);
         it.status = 'accepted'; it.order_id = oid; return { data: oid, error: null };
+      }
+      // Production business functions (simplified mirror of migration 016).
+      const order = (id: string) => tables.orders.find((x) => x.id === id);
+      const stage = (id: string) => tables.order_stages.find((x) => x.id === id);
+      const planner = ['admin', 'prodmgr', 'ppc'].includes(me.role);
+      const mineStage = (st: Row) => planner || (st.type === 'inhouse' && (me.stages ?? []).includes(st.stage_name));
+      if (name === 'start_production') {
+        const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
+        if (!planner && !can(me, 'prodqueue')) return refuse('NOT_ALLOWED', 'Only production roles can start production.');
+        if (o.extra.rm_issued) return refuse('ALREADY_STARTED', 'Raw material has already been issued for this order.');
+        const short = o.extra.sim_short as number | undefined;
+        if (short && args.p_mode === 'normal') return refuse('RM_SHORTFALL', `Raw material supports only ${o.mfg_qty - short} of ${o.mfg_qty}. Choose Hold, Start partial or Override.`);
+        if (short && args.p_mode === 'hold') { o.extra = { ...o.extra, held_from: o.status, hold_reason: args.p_reason }; o.status = 'on_hold'; return { data: { mode: 'hold' }, error: null }; }
+        let linked = null;
+        if (short && args.p_mode === 'partial') {
+          linked = `ORD-${String(++counters.ORD).padStart(5, '0')}`;
+          tables.orders.push({ ...structuredClone(o), id: linked, qty: short, mfg_qty: short, fg_qty: 0, status: 'awaiting_rm', waiting_on_rm: true, linked_from_order: o.id, extra: {} });
+          o.mfg_qty -= short; const first = tables.order_stages.find((x) => x.order_id === o.id && x.seq === 1); if (first) first.qty_in = o.mfg_qty;
+        }
+        o.extra = { ...o.extra, rm_issued: true, rm_issue_mode: args.p_mode }; o.prod_started = true; log(o.id, 'Production start', 'rm_issued', args.p_mode);
+        return { data: { mode: args.p_mode, linked_order: linked }, error: null };
+      }
+      if (name === 'start_stage' || name === 'complete_stage') {
+        const st = stage(args.p_stage_id); if (!st) return refuse('NOT_FOUND', 'Stage not found.');
+        if (!mineStage(st)) return refuse('NOT_ALLOWED', 'You can only work on the stages assigned to you.');
+        if (st.type === 'outsourced') return refuse('OUTSOURCED_STAGE', 'This stage is done by a vendor.');
+        const o = order(st.order_id)!;
+        if (o.status === 'on_hold') return refuse('ON_HOLD', 'The order is on_hold.');
+        if (name === 'start_stage') {
+          if (st.status !== 'Pending') return refuse('BAD_STATE', `${st.stage_name} is already ${st.status}.`);
+          if (tables.order_stages.some((x) => x.order_id === st.order_id && x.seq < st.seq && (!['Completed', 'Skipped'].includes(x.status) || x.qc_status === 'awaiting'))) return refuse('PREVIOUS_STAGE_OPEN', 'Finish the earlier stages (and their QC) first.');
+          if (!o.extra.rm_issued) { const r0 = await rpc('start_production', { p_order_id: o.id, p_mode: 'normal' }); if (r0.error) return r0; }
+          st.status = 'In Progress'; st.started_at = new Date().toISOString(); o.status = 'in_production'; o.prod_started = true; log(o.id, st.stage_name, 'In Progress', null);
+          return { data: null, error: null };
+        }
+        if (st.status !== 'In Progress') return refuse('BAD_STATE', `Start ${st.stage_name} before completing it.`);
+        const g = Number(args.p_good), rj = Number(args.p_rejected ?? 0), rw = Number(args.p_rework ?? 0);
+        if (g + rj + rw !== st.qty_in) return refuse('QTY_MISMATCH', `Good + rejected + rework must equal the ${st.qty_in} that reached this stage.`);
+        if (rj > 0 && !args.p_reason) return refuse('NO_REASON', 'Enter the reason for the rejected quantity.');
+        Object.assign(st, { status: 'Completed', qty_good: g, qty_rejected: rj, qty_rework: rw, finished_at: new Date().toISOString(), qc_status: st.qc_after ? 'awaiting' : st.qc_status });
+        if (rw > 0) o.extra = { ...o.extra, pending_rework: Number(o.extra.pending_rework ?? 0) + rw };
+        if (!st.qc_after) advance(o, st.seq, g);
+        log(o.id, st.stage_name, 'Completed', `good ${g}, rejected ${rj}, rework ${rw}`);
+        return { data: null, error: null };
+      }
+      if (name === 'send_outsourced' || name === 'receive_outsourced') {
+        const st = stage(args.p_stage_id); if (!st) return refuse('NOT_FOUND', 'Stage not found.');
+        if (!planner) return refuse('NOT_ALLOWED', 'Only planners can do this.');
+        if (name === 'send_outsourced') {
+          if (st.status !== 'Pending') return refuse('BAD_STATE', 'This stage is already sent.');
+          if (tables.order_stages.some((x) => x.order_id === st.order_id && x.seq < st.seq && (!['Completed', 'Skipped'].includes(x.status) || x.qc_status === 'awaiting'))) return refuse('PREVIOUS_STAGE_OPEN', 'Finish the earlier stages (and their QC) first.');
+          Object.assign(st, { status: 'In Progress', sent_on: '2026-12-10', challan_no: args.p_challan_no, expected_return: args.p_expected_return ?? st.expected_return });
+          order(st.order_id)!.status = 'in_production'; return { data: null, error: null };
+        }
+        if (st.status !== 'In Progress') return refuse('BAD_STATE', 'This stage is not out with a vendor.');
+        if (Number(args.p_qty) > st.qty_in) return refuse('QTY_MISMATCH', `Only ${st.qty_in} were sent to the vendor.`);
+        Object.assign(st, { status: 'Completed', qty_good: Number(args.p_qty), returned_on: '2026-12-10', return_challan_no: args.p_return_challan, qc_status: 'awaiting' });
+        return { data: null, error: null };
+      }
+      if (['hold_order', 'resume_order', 'cancel_order', 'order_cancel_impact'].includes(name)) {
+        if (!planner) return refuse('NOT_ALLOWED', 'Only Admin, Production Manager or PPC can do this.');
+        const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
+        if (name === 'order_cancel_impact') return { data: { order: o.id, status: o.status, qty: o.qty, dispatched: o.qty_dispatched, fg_reserved: o.fg_qty, wip: tables.order_stages.filter((x) => x.order_id === o.id && x.status !== 'Pending').map((x) => ({ stage: x.stage_name, status: x.status, qty_in: x.qty_in })), rm_issued: [], vendor_orders: [], outsourced_out: [], linked_orders: [] }, error: null };
+        if (name === 'hold_order') { if (['on_hold', 'cancelled'].includes(o.status)) return refuse('BAD_STATE', `Order is ${o.status}.`); o.extra = { ...o.extra, held_from: o.status, hold_reason: args.p_reason }; o.status = 'on_hold'; log(o.id, null, 'on_hold', args.p_reason); return { data: null, error: null }; }
+        if (name === 'resume_order') { if (o.status !== 'on_hold') return refuse('BAD_STATE', 'This order is not on hold.'); o.status = o.extra.held_from ?? 'accepted'; return { data: o.status, error: null }; }
+        if (['cancelled', 'dispatched', 'closed'].includes(o.status)) return refuse('BAD_STATE', `This order is ${o.status} and cannot be cancelled.`);
+        o.status = 'cancelled'; tables.order_stages.filter((x) => x.order_id === o.id && ['Pending', 'In Progress'].includes(x.status)).forEach((x) => { x.status = 'Skipped'; });
+        const it = tables.po_items.find((x) => x.id === o.po_item_id); if (it) { it.status = 'pending'; it.order_id = null; }
+        log(o.id, null, 'cancelled', args.p_reason); return { data: null, error: null };
       }
       return err('unknown rpc', 'P0001');
     };

@@ -39,7 +39,8 @@ try:
         pg.on('console', lambda m: errors.append(m.text) if m.type == 'error' else None)
         pg.on('pageerror', lambda e: errors.append('PAGEERR ' + str(e)))
         pg.on('dialog', lambda d: d.accept())
-        toast = lambda: pg.wait_for_selector('.toast.show').inner_text()
+        def toast(expect=''):
+            return pg.wait_for_selector(f'.toast.show:has-text("{expect}")' if expect else '.toast.show').inner_text()
         def login(group, sid, pin):
             pg.goto('http://localhost:4173/'); pg.wait_for_selector('select[aria-label=User] option:nth-child(2)', state='attached')
             pg.click(f'text={group}'); pg.select_option('select[aria-label=User]', sid); pg.fill('input[aria-label=PIN]', pin); pg.click('button:has-text("Log in")'); pg.wait_for_selector('.sb')
@@ -60,7 +61,7 @@ try:
         check('A4 deactivate staff', 'can no longer log in' in t, t)
         check('A5 Admin cannot deactivate themselves (no button on own row)', pg.locator('.tbl tr:has-text("Demo Staff 1") >> text=Deactivate').count() == 0)
         pg.click('.tbl tr:has-text("Demo Staff 4") >> text=Reset PIN'); pg.fill('[aria-label="New PIN"]', '4321'); pg.click('.modal button:has-text("Set PIN")')
-        check('A6 reset PIN', 'PIN updated for Demo Staff 4' in toast())
+        check('A6 reset PIN', 'PIN updated for Demo Staff 4' in toast('PIN updated'))
         pg.screenshot(path='/tmp/shot_staff.png')
 
         pg.goto('http://localhost:4173/vendors'); pg.wait_for_selector('.cus-card:has-text("Demo Supplier 1")')
