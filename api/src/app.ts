@@ -13,6 +13,7 @@ import { qcRoutes } from './routes/qc.js';
 import { grnRoutes, rmItemRoutes, rmOrderRoutes } from './routes/rm.js';
 import { dispatchRoutes, fgOrderRoutes, fgRoutes } from './routes/fg.js';
 import { toolRoutes } from './routes/tools.js';
+import { historyRoutes } from './routes/history.js';
 import { productRoutes, rmStockRoutes, routingRoutes } from './routes/products.js';
 import { companyRoutes, permissionRoutes, stageRoutes, staffRoutes, supplierRoutes } from './routes/admin.js';
 
@@ -48,6 +49,7 @@ export function buildApp() {
   app.use('/api/fg-orders', fgOrderRoutes);
   app.use('/api/dispatches', dispatchRoutes);
   app.use('/api/tools', toolRoutes);
+  app.use('/api/history', historyRoutes);
 
   app.use((_req, _res, next) => next(new ApiError(404, 'not_found', 'No such API route.')));
   // eslint-disable-next-line @typescript-eslint/no-unused-vars

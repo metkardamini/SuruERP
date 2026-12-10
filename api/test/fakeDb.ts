@@ -158,7 +158,7 @@ export function makeFakeDb() {
         if (!['pending', 'discussing'].includes(it.status)) return refuse('BAD_STATE', `This PO line is already ${it.status}.`);
         if (name === 'set_fg_override') { it.extra = { ...it.extra, fg_override_reason: args.p_reason }; return { data: null, error: null }; }
         if (name === 'discuss_po_line') { if (it.status !== 'pending') return refuse('BAD_STATE', 'Only a pending line can go to discussion.'); it.status = 'discussing'; it.extra = { ...it.extra, discussion: args.p_note }; return { data: null, error: null }; }
-        if (name === 'discard_po_line') { it.status = 'discarded'; it.extra = { ...it.extra, discardReason: args.p_reason }; return { data: null, error: null }; }
+        if (name === 'discard_po_line') { it.status = 'discarded'; it.extra = { ...it.extra, discardReason: args.p_reason, discardedAt: '2026-12-10', discardedBy: me.name }; return { data: null, error: null }; }
         const free = views_fg().filter((b) => b.code_norm === it.code_norm).reduce((n, b) => n + b.available, 0);
         const fgq = Number(args.p_fg_qty ?? 0);
         if (fgq > free) return refuse('FG_SHORT', `Only ${free} available in finished goods for ${it.item_code}.`);
@@ -434,7 +434,7 @@ export function makeFakeDb() {
         if (name === 'hold_order') { if (['on_hold', 'cancelled'].includes(o.status)) return refuse('BAD_STATE', `Order is ${o.status}.`); o.extra = { ...o.extra, held_from: o.status, hold_reason: args.p_reason }; o.status = 'on_hold'; log(o.id, null, 'on_hold', args.p_reason); return { data: null, error: null }; }
         if (name === 'resume_order') { if (o.status !== 'on_hold') return refuse('BAD_STATE', 'This order is not on hold.'); o.status = o.extra.held_from ?? 'accepted'; return { data: o.status, error: null }; }
         if (['cancelled', 'dispatched', 'closed'].includes(o.status)) return refuse('BAD_STATE', `This order is ${o.status} and cannot be cancelled.`);
-        o.status = 'cancelled'; tables.order_stages.filter((x) => x.order_id === o.id && ['Pending', 'In Progress'].includes(x.status)).forEach((x) => { x.status = 'Skipped'; });
+        o.status = 'cancelled'; o.extra = { ...o.extra, cancelReason: args.p_reason, cancelledAt: new Date().toISOString(), cancelledBy: me.name }; tables.order_stages.filter((x) => x.order_id === o.id && ['Pending', 'In Progress'].includes(x.status)).forEach((x) => { x.status = 'Skipped'; });
         const it = tables.po_items.find((x) => x.id === o.po_item_id); if (it) { it.status = 'pending'; it.order_id = null; }
         log(o.id, null, 'cancelled', args.p_reason); return { data: null, error: null };
       }

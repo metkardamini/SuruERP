@@ -87,14 +87,26 @@ qcRoutes.post('/inspect', async (req, res, next) => {
 qcRoutes.get('/history', async (req, res, next) => {
   try {
     const { db } = ctx(req);
-    const [q, s] = await Promise.all([db.from('qc_inspections').select('*'), db.from('staff').select('id,name')]);
+    const [q, s, o, st, lots, stock, fb] = await Promise.all([
+      db.from('qc_inspections').select('*'), db.from('staff').select('id,name'), db.from('orders').select('id,customer,customer_item_no,description,unit'),
+      db.from('order_stages').select('id,stage_name,vendor_name,type'), db.from('rm_lots').select('id,rm_stock_id,heat_no,rm_order_id'),
+      db.from('rm_stock').select('id,part_no,name,grade'), db.from('fg_batches').select('id,part_no'),
+    ]);
     if (q.error) throw fromDb(q.error, 'inspection');
-    const names = new Map(((s.data as Row[]) ?? []).map((x) => [x.id, x.name]));
-    res.json(((q.data as Row[]) ?? []).sort((a, b) => String(b.inspected_at).localeCompare(String(a.inspected_at))).map((x) => ({
-      id: x.id, at: x.inspected_at, checkpoint: x.checkpoint, subjectType: x.subject_type, orderId: x.order_id, rmLotId: x.rm_lot_id, fgBatchId: x.fg_batch_id,
-      inspected: Number(x.qty_inspected), passed: Number(x.qty_passed), failed: Number(x.qty_failed), result: x.result, reason: x.failure_reason ?? '', notes: x.notes ?? '',
-      disposition: x.extra?.disposition ?? null, inspector: names.get(x.inspector_id) ?? '',
-    })));
+    const map = <T extends Row>(r: { data: unknown }) => new Map((((r.data as T[] | null) ?? [])).map((x) => [x.id as string, x]));
+    const names = map(s); const orders = map(o); const stages = map(st); const lotBy = map(lots); const stockBy = map(stock); const fgBy = map(fb);
+    res.json(((q.data as Row[]) ?? []).sort((a, b) => String(b.inspected_at).localeCompare(String(a.inspected_at))).map((x) => {
+      const ord = x.order_id ? orders.get(x.order_id) : null; const stg = x.order_stage_id ? stages.get(x.order_stage_id) : null;
+      const lot = x.rm_lot_id ? lotBy.get(x.rm_lot_id) : null; const rm = lot ? stockBy.get(lot.rm_stock_id) : null;
+      const type = x.rm_lot_id ? 'Inward RM' : x.fg_batch_id ? 'FG batch' : String(x.checkpoint ?? '').toLowerCase().startsWith('final') ? 'Final inspection' : stg?.type === 'outsourced' || x.subject_type === 'outsourced_return' ? 'Outsourced return' : 'Stage QC';
+      return {
+        id: x.id, at: x.inspected_at, checkpoint: x.checkpoint, subjectType: x.subject_type, type, orderId: x.order_id, rmLotId: x.rm_lot_id, fgBatchId: x.fg_batch_id,
+        item: ord?.customer_item_no ?? rm?.part_no ?? (x.fg_batch_id ? fgBy.get(x.fg_batch_id)?.part_no : null) ?? '', description: ord?.description ?? rm?.name ?? '',
+        customer: ord?.customer ?? '', stage: stg?.stage_name ?? '', vendor: stg?.vendor_name ?? '', heatNo: lot?.heat_no ?? '', unit: ord?.unit ?? 'Nos',
+        inspected: Number(x.qty_inspected), passed: Number(x.qty_passed), failed: Number(x.qty_failed), result: x.result, reason: x.failure_reason ?? '', notes: x.notes ?? '',
+        disposition: x.extra?.disposition ?? null, inspector: names.get(x.inspector_id)?.name ?? '',
+      };
+    }));
   } catch (e) { next(e); }
 });
 

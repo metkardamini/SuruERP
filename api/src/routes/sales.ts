@@ -30,7 +30,7 @@ const toLine = (i: ItemRow, o?: OrderRow) => ({
   id: i.id, lineNo: i.line_no, itemCode: i.item_code ?? '', description: i.description ?? '', material: i.material ?? '', qty: Number(i.qty), unit: i.unit ?? 'Nos',
   price: Number((i.extra?.price as number) ?? 0) || null, value: i.value, deliveryDate: i.delivery_date, drawingRef: String(i.extra?.drawingRef ?? ''),
   status: i.status ?? 'pending', qtyDispatched: Number(i.qty_dispatched ?? 0), orderId: i.order_id,
-  discussion: (i.extra?.discussion as string) ?? null, discardReason: (i.extra?.discardReason as string) ?? null,
+  discussion: (i.extra?.discussion as string) ?? null, discardReason: (i.extra?.discardReason as string) ?? null, discardedAt: (i.extra?.discardedAt as string) ?? null, discardedBy: (i.extra?.discardedBy as string) ?? null,
   fgOverrideReason: (i.extra?.fg_override_reason as string) ?? null, version: i.version,
   order: o ? {
     id: o.id, status: o.status, fgQty: Number(o.fg_qty), mfgQty: Number(o.mfg_qty), mfgType: o.mfg_type, batchId: o.batch_id, qtyDispatched: Number(o.qty_dispatched),
@@ -43,7 +43,7 @@ const toPo = (p: PoRow, lines: ReturnType<typeof toLine>[]) => ({
   contact: (p.extra?.contact as { name?: string; phone?: string; email?: string }) ?? null, createdAt: p.created_at ?? null, version: p.version, lines,
 });
 
-async function loadPos(db: Db, poId?: string) {
+export async function loadPos(db: Db, poId?: string) {
   let pq = db.from('purchase_orders').select('*');
   let iq = db.from('po_items').select('*');
   if (poId) { pq = pq.eq('id', poId); iq = iq.eq('po_id', poId); }

@@ -38,9 +38,9 @@ export const NAV: NavGroup[] = [
     { path: '/roles', label: 'Roles & Permissions', icon: 'ti-shield-lock', area: 'adminhub', ready: true },
   ] },
   { key: 'history', title: 'History', items: [
-    { path: '/history', label: 'Sale Order History', icon: 'ti-history', area: 'history' },
-    { path: '/inspection-history', label: 'Inspection History', icon: 'ti-clipboard-check', area: 'history' },
-    { path: '/failure-insights', label: 'Failure Insights', icon: 'ti-chart-bar', area: 'failinsights' },
+    { path: '/history', label: 'Sale Order History', icon: 'ti-history', area: 'history', ready: true },
+    { path: '/inspection-history', label: 'Inspection History', icon: 'ti-clipboard-check', area: 'history', ready: true },
+    { path: '/failure-insights', label: 'Failure Insights', icon: 'ti-chart-bar', area: 'failinsights', ready: true },
   ] },
 ];
 
