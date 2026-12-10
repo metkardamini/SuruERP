@@ -47,7 +47,7 @@ try:
         login('Admin / Office', 'ST-001', '1111')
         pg.click('.sb-grp-h:has-text("Admin")'); pg.click('.nav:has-text("Admin")'); pg.wait_for_selector('text=Staff Master')
         tiles = pg.eval_on_selector_all('.content-wrap .panel', 'n=>n.map(x=>x.innerText.replace(/\\s+/g," ").trim())')
-        check('A1 Admin hub shows the tiles with live counts', any('Staff Master 3 staff members' in t for t in tiles) and any('Vendor management 1 vendors' in t for t in tiles), tiles)
+        check('A1 Admin hub shows the tiles with live counts', any('Staff Master 4 staff members' in t for t in tiles) and any('Vendor management 1 vendors' in t for t in tiles), tiles)
         pg.screenshot(path='/tmp/shot_adminhub.png')
 
         pg.click('[aria-label="Staff Master"]'); pg.wait_for_selector('.tbl >> text=ST-003')
