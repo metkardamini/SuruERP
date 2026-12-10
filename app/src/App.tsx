@@ -17,10 +17,12 @@ import { ProductMaster } from './pages/products/ProductMaster';
 import { SaleOrders } from './pages/sales/SaleOrders';
 import { ProductionDashboard } from './pages/production/ProductionDashboard';
 import { ProductionQueue } from './pages/production/ProductionQueue';
+import { QcDashboard } from './pages/qc/QcDashboard';
+import { Rework } from './pages/qc/Rework';
 
 const READY: Record<string, ReactElement> = {
   '/': <Home />, '/customers': <Customers />, '/admin': <AdminHub />, '/staff': <StaffMaster />, '/vendors': <Vendors />,
-  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />,
+  '/organization': <OrganizationProfile />, '/operations': <OperationMaster />, '/roles': <RolesPermissions />, '/products': <ProductMaster />, '/sale-orders': <SaleOrders />, '/production': <ProductionDashboard />, '/production-queue': <ProductionQueue />, '/qc': <QcDashboard />, '/rework': <Rework />,
 };
 
 export function App() {

@@ -25,8 +25,8 @@ export const NAV: NavGroup[] = [
     { path: '/tools', label: 'Tools', icon: 'ti-tools', area: 'fgtools' },
   ] },
   { key: 'quality', title: 'Quality Management', items: [
-    { path: '/qc', label: 'QC Dashboard', icon: 'ti-clipboard-check', area: 'qc' },
-    { path: '/rework', label: 'Rework', icon: 'ti-flask', area: 'qc' },
+    { path: '/qc', label: 'QC Dashboard', icon: 'ti-clipboard-check', area: 'qc', ready: true },
+    { path: '/rework', label: 'Rework', icon: 'ti-flask', area: 'qc', ready: true },
   ] },
   { key: 'admin', title: 'Admin', items: [
     { path: '/admin', label: 'Admin', icon: 'ti-layout-grid', area: 'adminhub', ready: true },

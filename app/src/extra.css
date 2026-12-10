@@ -10,3 +10,4 @@ a.nav{text-decoration:none}
 #inbox-table th{word-break:normal;overflow-wrap:normal}
 #orders-table td,#prodq-table td{white-space:normal;overflow:visible;text-overflow:clip}
 #orders-table th,#prodq-table th{word-break:normal;overflow-wrap:normal}
+#qc-table td,#qc-history td,#rework-table td{white-space:normal;overflow:visible;text-overflow:clip}

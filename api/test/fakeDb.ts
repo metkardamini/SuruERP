@@ -12,11 +12,13 @@ export function makeFakeDb() {
     { id: 'ST-001', name: 'Demo Staff 1', role: 'admin', stages: [], active: true, token: 'tok-admin', version: 1 },
     { id: 'ST-003', name: 'Demo Staff 3', role: 'staff', stages: ['Cutting'], active: true, token: 'tok-staff', version: 1 },
     { id: 'ST-004', name: 'Demo Staff 4', role: 'purchase', stages: [], active: true, token: 'tok-purchase', version: 1 },
+    { id: 'ST-005', name: 'Demo QC 5', role: 'qi', stages: [], active: true, token: 'tok-qi', version: 1 },
     { id: 'ST-009', name: 'Old Staff', role: 'qi', stages: [], active: false, token: 'tok-inactive', version: 1 },
   ];
   const perms: Row[] = [
     { role: 'staff', area: 'proddash', allowed: true }, { role: 'staff', area: 'prodqueue', allowed: true }, { role: 'staff', area: 'poinbox', allowed: false },
     { role: 'purchase', area: 'procurement', allowed: true },
+    { role: 'qi', area: 'qc', allowed: true },
   ];
   const tables: Record<string, Row[]> = {
     customers: [{ id: 'CUS-001', name: 'Demo Customer 1', gst: null, pan: null, address: 'Pune', contact: 'Demo Contact 1', email: null, phone: null, terms: 'Net 30 days', credit_limit: null, active: true, address_history: [], extra: { legacyNote: 'keep me' }, version: 1 }],
@@ -49,6 +51,10 @@ export function makeFakeDb() {
     orders: [],
     order_stages: [],
     activity_log: [],
+    qc_inspections: [],
+    rm_lots: [{ id: 'LOT-00001', rm_stock_id: 'STK-0001', rm_order_id: null, supplier_id: 'SUP-001', grn_ref: 'GRN-1', heat_no: 'HT-77', tc_status: 'received', received_on: '2026-12-09', qty_received: 100, qty_accepted: 0, qty_rejected: 0, unit: 'kg', status: 'awaiting_inspection', created_at: '2026-12-09T05:00:00Z' }],
+    fg_batches: [],
+    rejected_items: [],
     company_settings: [{ id: 1, name: 'Suru Industries', short_name: 'S', tagline: 'Precision Manufacturing', address: 'Malegaon MIDC, Sinnar', gst: null, pan: null, phone: null, email: null, brand_color: '#F5C518', version: 1 }],
   };
   const inUse = new Set(['STG-003']); // a stage referenced by an order
@@ -203,6 +209,46 @@ export function makeFakeDb() {
         if (Number(args.p_qty) > st.qty_in) return refuse('QTY_MISMATCH', `Only ${st.qty_in} were sent to the vendor.`);
         Object.assign(st, { status: 'Completed', qty_good: Number(args.p_qty), returned_on: '2026-12-10', return_challan_no: args.p_return_challan, qc_status: 'awaiting' });
         return { data: null, error: null };
+      }
+      if (name === 'record_inspection') {
+        if (!can(me, 'qc')) return refuse('NOT_ALLOWED', 'Only QC can record inspection results.');
+        const p = Number(args.p_passed), f = Number(args.p_failed ?? 0);
+        const qci = `QCI-${String(tables.qc_inspections.length + 1).padStart(5, '0')}`;
+        const rec = (o: Row | null, extra: Row) => tables.qc_inspections.push({ id: qci, inspected_at: new Date(Date.now() + tables.qc_inspections.length).toISOString(), qty_inspected: p + f, qty_passed: p, qty_failed: f,
+          result: f === 0 ? 'pass' : p === 0 ? 'fail' : 'partial', failure_reason: args.p_reason, notes: args.p_notes, inspector_id: me.id, order_id: o?.id ?? null, extra: { disposition: f > 0 ? args.p_disposition : null }, ...extra });
+        const fail = (o: Row) => { if (f > 0 && args.p_disposition === 'rework') o.extra = { ...o.extra, pending_rework: Number(o.extra.pending_rework ?? 0) + f }; if (f > 0 && args.p_disposition !== 'rework') tables.rejected_items.push({ order_id: o.id, qty: f, reason: args.p_reason }); };
+        if (['stage', 'outsourced_return'].includes(args.p_checkpoint)) {
+          const st = stage(args.p_subject_id); if (!st) return refuse('NOT_FOUND', 'Stage not found.');
+          if (st.qc_status !== 'awaiting') return refuse('BAD_STATE', 'This stage is not waiting for QC.');
+          if (p + f !== Number(st.qty_good)) return refuse('QTY_MISMATCH', `Passed + failed must equal the ${st.qty_good} sent for inspection.`);
+          const o = order(st.order_id)!; rec(o, { subject_type: 'order_stage', order_stage_id: st.id, checkpoint: `After ${st.stage_name}` });
+          st.qc_status = f === 0 ? 'passed' : p === 0 ? 'failed' : 'partial'; fail(o); advance(o, st.seq, p); return { data: qci, error: null };
+        }
+        if (args.p_checkpoint === 'final') {
+          const o = order(args.p_subject_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
+          if (o.status !== 'awaiting_final_qc') return refuse('BAD_STATE', 'This order is not waiting for final inspection.');
+          rec(o, { subject_type: 'final', checkpoint: 'Final inspection' }); fail(o);
+          o.status = 'ready_for_dispatch'; o.fg_qty = Number(o.fg_qty) + p; return { data: qci, error: null };
+        }
+        if (args.p_checkpoint === 'rm_lot') {
+          const l = tables.rm_lots.find((x) => x.id === args.p_subject_id); if (!l) return refuse('NOT_FOUND', 'GRN lot not found.');
+          if (p + f !== Number(l.qty_received)) return refuse('QTY_MISMATCH', `Accepted + rejected must equal the ${l.qty_received} received.`);
+          if (p > 0 && l.status === 'tc_pending') return refuse('TC_PENDING', 'The test certificate is still pending: material cannot be accepted yet.');
+          rec(null, { subject_type: 'rm_lot', rm_lot_id: l.id, checkpoint: 'Inward inspection' }); l.status = f === 0 ? 'passed' : p === 0 ? 'failed' : 'partial'; return { data: qci, error: null };
+        }
+        return refuse('INVALID', 'Unknown inspection checkpoint.');
+      }
+      if (name === 'decide_rework') {
+        if (!can(me, 'qc') && !planner) return refuse('NOT_ALLOWED', 'Only QC or PPC can decide on rework.');
+        const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
+        const pend = Number(o.extra.pending_rework ?? 0);
+        if (Number(args.p_qty) > pend) return refuse('QTY_MISMATCH', `Only ${pend} are waiting for a rework decision.`);
+        o.extra = { ...o.extra, pending_rework: pend - Number(args.p_qty) };
+        if (args.p_action === 'scrap') return { data: null, error: null };
+        const nid = `ORD-${String(++counters.ORD).padStart(5, '0')}`;
+        tables.orders.push({ ...structuredClone(o), id: nid, qty: Number(args.p_qty), mfg_qty: Number(args.p_qty), fg_qty: 0, status: 'accepted', linked_from_order: o.id, extra: { kind: 'rework' } });
+        (args.p_stages ?? []).forEach((x: Row, i: number) => tables.order_stages.push({ id: `OST-R${i}${nid}`, order_id: nid, seq: i + 1, stage_name: x.stage_name, type: x.type ?? 'inhouse', status: 'Pending', qc_after: !!x.qc_after, qc_status: null, qty_in: i === 0 ? Number(args.p_qty) : 0, qty_good: 0, qty_rejected: 0, qty_rework: 0 }));
+        return { data: nid, error: null };
       }
       if (['hold_order', 'resume_order', 'cancel_order', 'order_cancel_impact'].includes(name)) {
         if (!planner) return refuse('NOT_ALLOWED', 'Only Admin, Production Manager or PPC can do this.');
