@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { downloadCsv, stamp } from '../../lib/csv';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError, type FileRef } from '../../lib/api';
 import { useToast } from '../../lib/toast';
@@ -83,6 +84,8 @@ export function JobWork() {
         {tile('all', 'Job work orders', all.length)}{tile('pending', 'Not yet back', all.filter((j) => !j.returnedOn).length)}{tile('overdue', 'Overdue return', all.filter(overdue).length, true)}
         <div className="tile" style={{ padding: '12px 14px' }}><div className="tl" style={{ fontSize: 9 }}>Rate pending</div><div className="tv" style={{ fontSize: 22 }}>{all.filter((j) => !j.jw.rate && !j.sentOn).length}</div></div>
       </div>
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginBottom: 8 }}><button className="btn sm" disabled={!all.length} onClick={() => downloadCsv(`job-work-${stamp()}.csv`, ['Order', 'Customer PO', 'Item', 'Process', 'Qty', 'Unit', 'Vendor', 'Rate', 'Rate type', 'Amount', 'Job work PO', 'Challan', 'Sent on', 'Return by', 'Returned', 'Vendor invoice', 'Invoice amount', 'Status'],
+        all.map((j) => [j.orderId, j.poNo, j.itemCode, j.stageName, j.qty, j.unit, j.vendorName, j.jw.rate, j.jw.rateType, j.jw.amount, j.jw.poNo, j.jw.challanNo ?? j.challanNo, j.sentOn, j.expectedReturn, j.returnedOn, j.jw.invoice?.no, j.jw.invoice?.amount, jobStatus(j).label]))}><i className="ti ti-download" /> Export</button></div>
       {list.error && <div className="serr show" role="alert">{(list.error as Error).message}</div>}
       <div className="panel" style={{ overflowX: 'auto' }}>
         <table className="tbl" id="jw-table" style={{ minWidth: 1080 }}>

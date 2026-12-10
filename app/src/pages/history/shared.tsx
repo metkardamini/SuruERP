@@ -1,11 +1,6 @@
 import { useState, type ReactNode } from 'react';
 
-/** Download rows as a CSV file (opens in Excel). */
-export function downloadCsv(name: string, head: string[], rows: (string | number | null | undefined)[][]) {
-  const esc = (v: string | number | null | undefined) => { const s = v == null ? '' : String(v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
-  const blob = new Blob(['﻿' + [head, ...rows].map((r) => r.map(esc).join(',')).join('\n')], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 1000);
-}
+export { downloadCsv } from '../../lib/csv';
 export const monthKey = (d: string | null) => (d ? d.slice(0, 7) : '0000-00');
 export const monthLabel = (k: string) => (k === '0000-00' ? 'No date' : new Date(k + '-01T00:00:00').toLocaleDateString('en-IN', { month: 'long', year: 'numeric' }));
 export const PAGE = 25;

@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { downloadCsv, stamp } from '../../lib/csv';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { useToast } from '../../lib/toast';
@@ -38,6 +39,7 @@ export function Procurement() {
         <div className="tile" style={{ padding: '12px 14px', borderLeft: '3px solid #E24B4A' }}><div className="tl" style={{ fontSize: 9 }}>Orders waiting on RM</div><div className="tv" style={{ fontSize: 22, color: '#A32D2D' }}>{waiting.data?.length ?? 0}</div></div>
       </div>
       <div style={{ display: 'inline-flex', border: '1px solid #E5E5EA', borderRadius: 8, overflow: 'hidden', background: '#fff', marginBottom: 12 }}>{pill('open', 'Open RM orders')}{pill('all', 'All RM orders')}{pill('waiting', `Waiting on RM (${waiting.data?.length ?? 0})`)}</div>
+      <button className="btn sm" style={{ float: 'right' }} disabled={!all.length} onClick={() => downloadCsv(`rm-orders-${stamp()}.csv`, ['RM order', 'Material', 'Grade', 'Size', 'Qty', 'Unit', 'Received', 'Supplier', 'Rate', 'Ordered on', 'Expected', 'Status', 'For order'], all.map((r) => [r.id, r.code, r.grade, r.size, r.qty, r.unit, r.received, r.supplier, r.price, r.orderedOn, r.expectedDate, r.status, r.linkedOrder]))}><i className="ti ti-download" /> Export</button>
       {(list.error || waiting.error) && <div className="serr show" role="alert">{((list.error || waiting.error) as Error).message}</div>}
       {tab !== 'waiting' ? (
         <div className="panel" style={{ overflowX: 'auto' }}>

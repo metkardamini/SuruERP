@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { RmImport, RmMonth, exportRm } from './RmTools';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { useAuth } from '../../auth/AuthContext';
@@ -14,6 +15,7 @@ export function RawMaterial() {
   const list = useQuery({ queryKey: ['rm-items'], queryFn: () => api<RmItem[]>('/rm-items') });
   const [q, setQ] = useState(''); const [lowOnly, setLowOnly] = useState(false);
   const [open, setOpen] = useState<{ kind: 'edit' | 'ledger' | 'adjust' | 'issue' | 'return' | 'raise'; item: RmItem | null } | null>(null);
+  const [tool, setTool] = useState<'import' | 'month' | null>(null);
   const all = list.data ?? [];
   const ql = q.trim().toLowerCase();
   const rows = all.filter((s) => (!lowOnly || s.belowMin) && (!ql || [s.code, s.name, s.grade, s.material, s.location].some((x) => x.toLowerCase().includes(ql))));
@@ -22,7 +24,12 @@ export function RawMaterial() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
         <div><div style={{ fontSize: 16, fontWeight: 700 }}>Raw Material Inventory</div><div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>Stock is the sum of every receipt, issue, return and correction — by lot and heat number.</div></div>
-        {edit && <button className="btn primary sm" onClick={() => setOpen({ kind: 'edit', item: null })}><i className="ti ti-plus" /> Add RM item</button>}
+        <div style={{ display: 'flex', gap: 6 }}>
+          <button className="btn sm" onClick={() => setTool('month')}><i className="ti ti-calendar-stats" /> Month view</button>
+          <button className="btn sm" disabled={!rows.length} onClick={() => exportRm(rows)}><i className="ti ti-download" /> Export</button>
+          {edit && <button className="btn sm" onClick={() => setTool('import')}><i className="ti ti-upload" /> Import</button>}
+          {edit && <button className="btn primary sm" onClick={() => setOpen({ kind: 'edit', item: null })}><i className="ti ti-plus" /> Add RM item</button>}
+        </div>
       </div>
       <div className="g3" style={{ marginBottom: 14 }}>
         <div className="tile yellow" style={{ padding: '12px 14px' }}><div className="tl" style={{ fontSize: 9 }}>RM items</div><div className="tv" style={{ fontSize: 22 }}>{all.length}</div></div>
@@ -62,6 +69,7 @@ export function RawMaterial() {
       {open?.kind === 'adjust' && open.item && <Adjust item={open.item} onClose={() => setOpen(null)} />}
       {(open?.kind === 'issue' || open?.kind === 'return') && open.item && <IssueReturn item={open.item} kind={open.kind} onClose={() => setOpen(null)} />}
       {open?.kind === 'raise' && open.item && <RaiseRmOrder item={open.item} onClose={() => setOpen(null)} />}
+      {tool === 'import' && <RmImport onClose={() => setTool(null)} />}{tool === 'month' && <RmMonth onClose={() => setTool(null)} />}
     </div>
   );
 }

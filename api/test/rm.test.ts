@@ -92,3 +92,25 @@ describe('procurement and inward', () => {
     expect((await request(app).post('/api/grn').set(staff).send({ rmStockId: 'STK-0002', qty: 1 })).status).toBe(403);
   });
 });
+
+describe('RM import and month view', () => {
+  it('RMI1 import checks every row first; nothing is created if any row is bad', async () => {
+    const rows = [{ code: 'EN8-40', name: 'EN8 round 40', uom: 'kg', openingQty: '250' }, { code: 'en8 40', name: 'dup', uom: 'kg' }, { code: 'X', name: '', uom: 'kg' }, { code: 'Y', name: 'Y', uom: 'tons' }];
+    const r = await request(app).post('/api/rm-items/-/import').set(admin).send({ rows });
+    expect(r.status).toBe(400);
+    expect(r.body.errors.map((e: any) => e.row)).toEqual([3, 4, 5]);
+    expect((await request(app).post('/api/rm-items/-/import').set(admin).send({ rows, dryRun: true })).body).toMatchObject({ valid: 1 });
+    expect((await request(app).get('/api/rm-items').set(admin)).body.some((x: any) => x.code === 'EN8-40')).toBe(false);
+    const dry = await request(app).post('/api/rm-items/-/import').set(admin).send({ rows: [rows[0]], dryRun: true });
+    expect(dry.body).toMatchObject({ valid: 1, errors: [] });
+    expect((await request(app).post('/api/rm-items/-/import').set(admin).send({ rows: [rows[0]] })).body.created).toBe(1);
+    expect((await request(app).get('/api/rm-items').set(admin)).body.find((x: any) => x.code === 'EN8-40').onHand).toBe(250);
+    expect((await request(app).post('/api/rm-items/-/import').set(staff).send({ rows: [rows[0]] })).status).toBe(403);
+  });
+  it('RMI2 month view: opening + receipts − issues = closing', async () => {
+    const m = (await request(app).get('/api/rm-items/-/monthly?month=2026-12').set(admin)).body;
+    const it0 = m.items.find((x: any) => x.id === 'STK-0001');
+    expect(it0.opening + it0.receipts - it0.issues + it0.other).toBe(it0.closing);
+    expect(it0.receipts).toBeGreaterThan(0);
+  });
+});

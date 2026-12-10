@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { downloadCsv, stamp } from '../../lib/csv';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { useAuth } from '../../auth/AuthContext';
@@ -26,7 +27,8 @@ export function FinishedGoods() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
         <div><div style={{ fontSize: 16, fontWeight: 700 }}>Finished Goods</div><div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>Stock by Product Code across all customers. Reserved stock belongs to an order; free stock can be used at PO acceptance.</div></div>
-        {can('fgtools') && <button className="btn primary sm" onClick={() => setOpen({ kind: 'add', item: null })}><i className="ti ti-plus" /> Take FG into stock</button>}
+        <div style={{ display: 'flex', gap: 6 }}><button className="btn sm" disabled={!all.length} onClick={() => downloadCsv(`fg-stock-${stamp()}.csv`, ['Product code', 'Name', 'Unit', 'On hand', 'Reserved', 'Free', 'Waiting QC release', 'Min', 'Below min', 'Location'], all.map((x) => [x.code, x.name, x.uom, x.onHand, x.reserved, x.free, x.pendingQc, x.minQty, x.belowMin ? 'Yes' : '', x.location]))}><i className="ti ti-download" /> Export</button>
+        {can('fgtools') && <button className="btn primary sm" onClick={() => setOpen({ kind: 'add', item: null })}><i className="ti ti-plus" /> Take FG into stock</button>}</div>
       </div>
       <div className="g4" style={{ marginBottom: 14 }}>
         <div className="tile yellow" style={{ padding: '12px 14px' }}><div className="tl" style={{ fontSize: 9 }}>On hand</div><div className="tv" style={{ fontSize: 22 }}>{sum('onHand')}</div></div>

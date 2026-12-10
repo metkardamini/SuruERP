@@ -75,6 +75,62 @@ rmItemRoutes.post('/', async (req, res, next) => {
     res.status(201).json(toItem(one(r), { on_hand: opening }));
   } catch (e) { next(e); }
 });
+// Bulk import (opening stock, go-live): every row is checked first; nothing is created unless all rows are valid.
+rmItemRoutes.post('/-/import', async (req, res, next) => {
+  try {
+    const { db } = ctx(req);
+    await needArea(db, 'rminv', 'RM items');
+    const rows = z.array(z.record(z.string(), z.unknown())).min(1, 'The file has no rows.').max(1000, 'Import at most 1000 rows at a time.').parse((req.body as Row)?.rows ?? []);
+    const all = await db.from('rm_stock').select('id,part_no');
+    if (all.error) throw fromDb(all.error, 'raw material');
+    const existing = new Set((all.data as Row[]).map((x) => normCode(x.part_no)));
+    const seen = new Set<string>();
+    const ok: { item: ItemIn; opening: number }[] = []; const errors: { row: number; code: string; message: string }[] = [];
+    rows.forEach((r, i) => {
+      const clean = Object.fromEntries(Object.entries(r).map(([k, v]) => [k, typeof v === 'string' ? v.trim() : v]).filter(([, v]) => v !== '' && v != null));
+      const p = ItemInput.safeParse(clean);
+      const code = String(clean.code ?? '');
+      if (!p.success) { errors.push({ row: i + 2, code, message: p.error.issues.map((x) => (x.code === 'invalid_type' && clean[String(x.path[0])] === undefined ? `${String(x.path[0])} is required` : `${x.path.join('.') || 'row'}: ${x.message}`)).join('; ') }); return; }
+      const k = normCode(p.data.code);
+      if (existing.has(k)) { errors.push({ row: i + 2, code, message: 'Already in RM inventory.' }); return; }
+      if (seen.has(k)) { errors.push({ row: i + 2, code, message: 'Appears twice in the file.' }); return; }
+      const opening = clean.openingQty == null ? 0 : Number(clean.openingQty);
+      if (!Number.isFinite(opening) || opening < 0) { errors.push({ row: i + 2, code, message: 'openingQty must be a number, 0 or more.' }); return; }
+      seen.add(k); ok.push({ item: p.data, opening });
+    });
+    if ((req.body as Row)?.dryRun) { res.json({ valid: ok.length, errors }); return; }
+    if (errors.length) { res.status(400).json({ valid: ok.length, errors, error: errors.length ? { code: 'invalid', message: `${errors.length} row${errors.length > 1 ? 's have' : ' has'} problems — nothing was imported.` } : undefined }); return; }
+    const created: string[] = [];
+    for (const { item, opening } of ok) {
+      const id = await rpc(db, 'next_id', { p_prefix: 'STK' });
+      const r = await db.from('rm_stock').insert({ id, part_no: item.code, ...itemCols(item) }).select('id');
+      if (r.error) throw fromDb(r.error, 'raw material');
+      if (opening > 0) await rpc(db, 'adjust_rm_stock', { p_rm_stock_id: id, p_qty: opening, p_reason: 'Opening stock (import)', p_lot_id: null, p_scrap: false });
+      created.push(id);
+    }
+    res.status(201).json({ created: created.length, ids: created });
+  } catch (e) { next(e); }
+});
+
+// Month view: opening, receipts, issues, returns/adjustments and closing per RM item.
+rmItemRoutes.get('/-/monthly', async (req, res, next) => {
+  try {
+    const { db } = ctx(req);
+    const month = typeof req.query.month === 'string' && /^\d{4}-\d{2}$/.test(req.query.month) ? req.query.month : new Date().toISOString().slice(0, 7);
+    const start = `${month}-01`; const [y, m] = month.split('-').map(Number); const end = `${m === 12 ? y + 1 : y}-${String(m === 12 ? 1 : m + 1).padStart(2, '0')}-01`;
+    const [items, mv] = await Promise.all([db.from('rm_stock').select('id,part_no,name,grade,uom'), db.from('rm_movements').select('rm_stock_id,type,qty,reason,moved_at,created_at')]);
+    if (mv.error) throw fromDb(mv.error, 'raw material');
+    const by = new Map<string, { opening: number; receipts: number; issues: number; other: number }>();
+    for (const x of (mv.data as Row[]) ?? []) {
+      const at = String(x.moved_at ?? x.created_at).slice(0, 10); const q = Number(x.qty);
+      const b = by.get(x.rm_stock_id) ?? { opening: 0, receipts: 0, issues: 0, other: 0 }; by.set(x.rm_stock_id, b);
+      if (at < start) b.opening += q;
+      else if (at < end) { if (x.type === 'receipt' || x.type === 'opening' || (q > 0 && /^opening stock/i.test(String(x.reason ?? '')))) b.receipts += q; else if (x.type === 'issue') b.issues += -q; else b.other += q; }
+    }
+    res.json({ month, items: ((items.data as Row[]) ?? []).map((i) => { const b = by.get(i.id) ?? { opening: 0, receipts: 0, issues: 0, other: 0 };
+      return { id: i.id, code: i.part_no, name: i.name ?? '', grade: i.grade ?? '', uom: i.uom ?? 'kg', ...b, closing: b.opening + b.receipts - b.issues + b.other }; }).sort((a, b) => a.code.localeCompare(b.code)) });
+  } catch (e) { next(e); }
+});
 rmItemRoutes.put('/:id', async (req, res, next) => {
   try {
     const { db } = ctx(req);

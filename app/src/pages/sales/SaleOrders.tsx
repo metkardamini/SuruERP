@@ -1,3 +1,4 @@
+import { downloadCsv, stamp } from '../../lib/csv';
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
@@ -63,6 +64,8 @@ export function SaleOrders() {
         <div style={{ fontSize: 16, fontWeight: 700 }}>PO inbox</div>
         <div style={{ display: 'flex', gap: 8 }}>
           <button className="btn" disabled title="PDF reading comes in a later build"><i className="ti ti-upload" /> Upload PDF <span className="soon">soon</span></button>
+          <button className="btn" onClick={() => downloadCsv(`po-lines-${stamp()}.csv`, ['Customer', 'PO number', 'PO date', 'Due date', 'Re-received', 'Line', 'Item code', 'Description', 'Qty', 'Unit', 'Price', 'Delivery date', 'Status', 'Order', 'Dispatched'],
+            (list.data ?? []).flatMap((p) => p.lines.map((l) => [p.customer, p.poNo, p.poDate, p.dueDate, p.isReReceived ? 'Yes' : '', l.lineNo, l.itemCode, l.description, l.qty, l.unit, l.price, l.deliveryDate, l.status, l.orderId, l.qtyDispatched])))}><i className="ti ti-download" /> Export</button>
           <button className="btn primary" onClick={() => setAdding(true)}><i className="ti ti-edit" /> Add manually</button>
         </div>
       </div>
