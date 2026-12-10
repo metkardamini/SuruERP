@@ -28,6 +28,16 @@ describe('PO inbox', () => {
     const r = await request(app).post('/api/sale-orders').set(admin).send({ ...po, poNo: '45-00001' });
     expect(r.body).toMatchObject({ isReReceived: true, reReceivedFromId: 'PO-0001' });
   });
+  it('SO3b re-received PO compared line by line with the earlier copy', async () => {
+    const r = await request(app).post('/api/sale-orders').set(admin).send({ ...po, poNo: '45-00001', lines: [
+      { itemCode: 'demo-prd-001', description: 'Demo Product 1', qty: 25, unit: 'Nos', deliveryDate: '2026-12-31' },
+      { itemCode: 'NEW-77', description: 'New bush', qty: 4 }] });
+    const d = (await request(app).get(`/api/sale-orders/${r.body.id}/diff`).set(admin)).body;
+    expect(d.summary).toEqual({ added: 1, removed: 1, changed: 1, same: 0 });
+    expect(d.rows.find((x: any) => x.kind === 'changed').changes).toEqual([{ field: 'Quantity', from: '20 Nos', to: '25 Nos' }]);
+    expect(d.rows.find((x: any) => x.kind === 'removed').itemCode).toBe('DEMO-PRD-002');
+    expect((await request(app).get('/api/sale-orders/PO-0001/diff').set(admin)).status).toBe(404);
+  });
   it.each([
     [{ poNo: '' }, 'poNo'], [{ customerId: '' }, 'customerId'], [{ dueDate: '2026-12-01' }, 'dueDate'], [{ lines: [] }, 'lines'],
     [{ lines: [{ itemCode: 'A', qty: 1 }, { itemCode: 'a', qty: 2 }] }, 'lines'], [{ lines: [{ itemCode: 'A', qty: 0 }] }, 'lines'],

@@ -27,6 +27,7 @@ export function SaleOrders() {
   const [accepting, setAccepting] = useState<{ po: Po; line: PoLine } | null>(null);
   const [asking, setAsking] = useState<{ line: PoLine; kind: 'discuss' | 'discard' } | null>(null);
   const [contactFor, setContactFor] = useState<Po | null>(null);
+  const [diffFor, setDiffFor] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ['sale-orders'] });
   const restore = useMutation({
     mutationFn: (l: PoLine) => api(`/po-lines/${l.id}/restore`, { method: 'POST' }),
@@ -94,7 +95,7 @@ export function SaleOrders() {
                       <td rowSpan={g.items.length} style={{ verticalAlign: 'top' }}>
                         <div style={{ fontWeight: 700, fontSize: 13 }}>{g.po.customer} <span style={{ fontWeight: 400, color: 'var(--ink-faint)', fontSize: 11.5 }}>({g.po.lines.length} line item{g.po.lines.length !== 1 ? 's' : ''})</span>
                           {days != null && (days < 0 ? <span className="badge red" style={{ marginLeft: 6 }}>Overdue {-days}d</span> : <span className="badge" style={{ marginLeft: 6, background: '#fff', color: '#185FA5', borderColor: '#B5D4F4' }}>Due {days}d</span>)}
-                          {g.po.isReReceived && <span className="badge" style={{ marginLeft: 6, background: '#fff', color: '#6B2FA0', borderColor: '#D9B8F0' }}>Re-received</span>}</div>
+                          {g.po.isReReceived && <span className="badge" role="button" title="Compare with the earlier copy" onClick={() => setDiffFor(g.po.id)} style={{ marginLeft: 6, background: '#fff', color: '#6B2FA0', borderColor: '#D9B8F0', cursor: 'pointer' }}>Re-received · compare</span>}</div>
                         <div style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 2 }}>{fmtD(g.po.poDate)} → {fmtD(g.po.dueDate)}</div>
                         <div style={{ fontSize: 11, color: 'var(--ink-soft)', marginTop: 3 }}>
                           {g.po.contact?.name ? <><i className="ti ti-user" style={{ color: 'var(--ink-faint)', fontSize: 11 }} /> {g.po.contact.name}{g.po.contact.phone ? ` · ${g.po.contact.phone}` : ''} · <a href="#" onClick={(e) => { e.preventDefault(); setContactFor(g.po); }} style={{ fontSize: 10.5, color: 'var(--info)', fontWeight: 600 }}>Edit</a></>
@@ -133,6 +134,7 @@ export function SaleOrders() {
       {accepting && <AcceptLine po={accepting.po} line={accepting.line} onClose={() => setAccepting(null)} />}
       {asking && <AskReason line={asking.line} kind={asking.kind} onClose={() => setAsking(null)} />}
       {contactFor && <EditContact po={contactFor} onClose={() => setContactFor(null)} />}
+      {diffFor && <PoDiff poId={diffFor} onClose={() => setDiffFor(null)} />}
     </div>
   );
 }
@@ -180,6 +182,35 @@ function EditContact({ po, onClose }: { po: Po; onClose: () => void }) {
         </div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><button type="button" className="btn" onClick={onClose}>Cancel</button><button className="btn primary" disabled={go.isPending}>Save contact</button></div>
       </form>
+    </div>
+  );
+}
+
+type Diff = { previous: { poNo: string; poDate: string | null }; current: { poNo: string; poDate: string | null }; summary: { added: number; removed: number; changed: number; same: number };
+  rows: { itemCode: string; description: string; kind: 'added' | 'removed' | 'changed' | 'same'; changes: { field: string; from: string; to: string }[]; oldStatus: string | null; oldOrderId: string | null }[] };
+const KIND: Record<string, { label: string; bg: string; fg: string }> = { added: { label: 'New line', bg: '#EAF3DE', fg: '#27500A' }, removed: { label: 'Removed', bg: '#FCEBEB', fg: '#A32D2D' },
+  changed: { label: 'Changed', bg: '#FFF3E0', fg: '#854F0B' }, same: { label: 'Same', bg: '#F2F2F7', fg: '#666' } };
+/** Re-received PO compared with its earlier copy, line by line (matched by Product Code). */
+function PoDiff({ poId, onClose }: { poId: string; onClose: () => void }) {
+  const q = useQuery({ queryKey: ['po-diff', poId], queryFn: () => api<Diff>(`/sale-orders/${poId}/diff`) });
+  const d = q.data;
+  return (
+    <div className="modal-bg open" role="dialog" aria-label="Compare PO">
+      <div className="modal wide" style={{ maxWidth: 860 }}>
+        <div className="mh"><div><span className="mt">Re-received PO {d?.current.poNo ?? ''}</span><div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>{d ? `Compared with the copy received ${fmtD(d.previous.poDate)}` : 'Loading…'}</div></div><button className="xb" onClick={onClose}>✕</button></div>
+        {q.error && <div className="serr show" role="alert">{(q.error as Error).message}</div>}
+        {d && <>
+          <div style={{ display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' }}>{(['changed', 'added', 'removed', 'same'] as const).map((k) => <span key={k} className="badge" style={{ background: KIND[k].bg, color: KIND[k].fg }}>{d.summary[k]} {KIND[k].label.toLowerCase()}</span>)}</div>
+          <table className="tbl" id="po-diff"><thead><tr><th style={{ width: 100 }}>Change</th><th>Item</th><th>What changed</th><th style={{ width: 170 }}>Earlier line</th></tr></thead>
+            <tbody>{d.rows.map((r, i) => (
+              <tr key={i}><td><span className="badge" style={{ background: KIND[r.kind].bg, color: KIND[r.kind].fg }}>{KIND[r.kind].label}</span></td>
+                <td style={{ fontSize: 12 }}><span className="mono" style={{ fontWeight: 700 }}>{r.itemCode}</span><div style={{ fontSize: 11, color: '#888' }}>{r.description}</div></td>
+                <td style={{ fontSize: 12 }}>{r.changes.length ? r.changes.map((c) => <div key={c.field}>{c.field}: <s style={{ color: '#A32D2D' }}>{c.from}</s> → <strong style={{ color: '#27500A' }}>{c.to}</strong></div>) : r.kind === 'removed' ? 'Not in the new copy' : r.kind === 'added' ? 'Only in the new copy' : '—'}</td>
+                <td style={{ fontSize: 11.5 }}>{r.oldStatus ? `${r.oldStatus}${r.oldOrderId ? ` · ${r.oldOrderId}` : ''}` : '—'}</td></tr>))}</tbody></table>
+          {d.rows.some((r) => (r.kind === 'removed' || r.kind === 'changed') && r.oldOrderId) && <div style={{ background: '#FFF3E0', borderRadius: 8, padding: '8px 12px', fontSize: 12, marginTop: 10 }}>Some changed or removed lines already have an order. Review those orders (hold, cancel or adjust) — the new copy does not change them automatically.</div>}
+        </>}
+        <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}><button className="btn" onClick={onClose}>Close</button></div>
+      </div>
     </div>
   );
 }

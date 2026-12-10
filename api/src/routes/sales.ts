@@ -201,3 +201,32 @@ poLineRoutes.post('/:id/discard', async (req, res, next) => {
 poLineRoutes.post('/:id/restore', async (req, res, next) => {
   try { await rpc(ctx(req).db, 'restore_po_line', { p_po_item_id: req.params.id }); res.status(204).end(); } catch (e) { next(e); }
 });
+
+// Re-received PO: compare it line by line with the earlier copy of the same PO number (matched by Product Code).
+saleOrderRoutes.get('/:id/diff', async (req, res, next) => {
+  try {
+    const pos = await loadPos(ctx(req).db);
+    const cur = pos.find((p) => p.id === req.params.id);
+    if (!cur) throw new ApiError(404, 'not_found', 'PO not found.');
+    const prev = cur.reReceivedFromId ? pos.find((p) => p.id === cur.reReceivedFromId) : null;
+    if (!prev) throw new ApiError(404, 'not_found', 'This PO has no earlier copy to compare with.');
+    const key = (c: string) => normCode(c);
+    const oldBy = new Map(prev.lines.map((l) => [key(l.itemCode), l]));
+    const newBy = new Map(cur.lines.map((l) => [key(l.itemCode), l]));
+    type L = (typeof cur.lines)[number];
+    const changes = (a: L, b: L) => [
+      ...(a.qty !== b.qty ? [{ field: 'Quantity', from: `${a.qty} ${a.unit}`, to: `${b.qty} ${b.unit}` }] : []),
+      ...((a.deliveryDate ?? '') !== (b.deliveryDate ?? '') ? [{ field: 'Delivery date', from: a.deliveryDate ?? '—', to: b.deliveryDate ?? '—' }] : []),
+      ...((a.price ?? 0) !== (b.price ?? 0) ? [{ field: 'Price', from: a.price == null ? '—' : String(a.price), to: b.price == null ? '—' : String(b.price) }] : []),
+      ...(a.description.trim() !== b.description.trim() ? [{ field: 'Description', from: a.description, to: b.description }] : []),
+      ...((a.drawingRef ?? '') !== (b.drawingRef ?? '') ? [{ field: 'Drawing', from: a.drawingRef || '—', to: b.drawingRef || '—' }] : []),
+    ];
+    const rows = [
+      ...cur.lines.map((b) => { const a = oldBy.get(key(b.itemCode)); const c = a ? changes(a, b) : [];
+        return { itemCode: b.itemCode, description: b.description, kind: !a ? 'added' : c.length ? 'changed' : 'same', changes: c, oldStatus: a?.status ?? null, oldOrderId: a?.orderId ?? null, newLineId: b.id }; }),
+      ...prev.lines.filter((a) => !newBy.has(key(a.itemCode))).map((a) => ({ itemCode: a.itemCode, description: a.description, kind: 'removed', changes: [], oldStatus: a.status, oldOrderId: a.orderId, newLineId: null })),
+    ];
+    res.json({ previous: { id: prev.id, poNo: prev.poNo, poDate: prev.poDate, dueDate: prev.dueDate }, current: { id: cur.id, poNo: cur.poNo, poDate: cur.poDate, dueDate: cur.dueDate },
+      summary: { added: rows.filter((r) => r.kind === 'added').length, removed: rows.filter((r) => r.kind === 'removed').length, changed: rows.filter((r) => r.kind === 'changed').length, same: rows.filter((r) => r.kind === 'same').length }, rows });
+  } catch (e) { next(e); }
+});
