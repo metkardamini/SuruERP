@@ -2,6 +2,7 @@
 // reach Supabase). Mirrors the database rules that matter here: login tokens, who may write each
 // table (row-level security), optimistic locking (version), server IDs, unique names/codes.
 import type { Db } from '../src/lib/supabase.js';
+import { normCode } from '../src/lib/validate.js';
 
 type Row = Record<string, any>;
 const ALL_AREAS = ['poinbox', 'proddash', 'prodqueue', 'qc', 'rminv', 'fgtools', 'procurement', 'inward', 'productdata', 'adminhub', 'history', 'failinsights'];
@@ -28,10 +29,22 @@ export function makeFakeDb() {
       { id: 'STG-002', name: 'Cutting', category: 'machining', can_qc_after: true, sort_order: 2, version: 1 },
       { id: 'STG-003', name: 'CNC machining', category: 'machining', can_qc_after: true, sort_order: 3, version: 1 },
     ],
+    products: [
+      { id: 'PT-0001', part_no: 'DEMO-PRD-001', name: 'Demo Product 1', material: 'SS316', type: 'single', uom: 'Nos', weight: null, hsn: null, customer_drawing_no: null, suru_drawing_no: null, routing_id: null, status: 'active', aliases: [], dims: {}, documents: [], history: [], extra: {}, has_bom: false, has_drawing: false, version: 1 },
+      { id: 'PT-0002', part_no: 'DEMO-PRD-002', name: 'Demo Product 2', material: 'EN8', type: 'single', uom: 'Nos', weight: null, hsn: null, customer_drawing_no: 'C-22', suru_drawing_no: null, routing_id: null, status: 'active', aliases: [], dims: {}, documents: [], history: [], extra: {}, has_bom: false, has_drawing: true, version: 1 },
+    ],
+    bom_entries: [],
+    routings: [],
+    rm_stock: [
+      { id: 'STK-0001', part_no: 'RM-SS316-RND-40', name: 'SS316 round 40', material: 'SS316', grade: 'SS316', shape: 'Round', size: '40', size_unit: 'mm', uom: 'kg' },
+      { id: 'STK-0002', part_no: 'RM-EN8-RND-25', name: 'EN8 round 25', material: 'EN8', grade: 'EN8', shape: 'Round', size: '25', size_unit: 'mm', uom: 'kg' },
+    ],
+    rm_stock_balance: [{ rm_stock_id: 'STK-0001', part_no: 'RM-SS316-RND-40', code_norm: 'rmss316rnd40', name: 'SS316 round 40', uom: 'kg', on_hand: 120 }],
+    fg_stock_balance: [{ fg_item_id: 'INV-0001', part_no: 'DEMO-PRD-001', code_norm: 'demoprd001', name: 'Demo Product 1', uom: 'Nos', on_hand: 40, allocated: 10, available: 30 }],
     company_settings: [{ id: 1, name: 'Suru Industries', short_name: 'S', tagline: 'Precision Manufacturing', address: 'Malegaon MIDC, Sinnar', gst: null, pan: null, phone: null, email: null, brand_color: '#F5C518', version: 1 }],
   };
   const inUse = new Set(['STG-003']); // a stage referenced by an order
-  const counters: Record<string, number> = { CUS: 1, SUP: 1, STG: 3, ST: 9 };
+  const counters: Record<string, number> = { CUS: 1, SUP: 1, STG: 3, ST: 9, PT: 2, BOM: 0, RTG: 0 };
   const pins: Record<string, string> = {};
   const unique: Record<string, string[]> = { suppliers: ['code'], stages_master: ['name'] };
   const keyOf: Record<string, string[]> = { role_permissions: ['role', 'area'], supplier_bank_details: ['supplier_id'] };
@@ -43,7 +56,18 @@ export function makeFakeDb() {
     supplier_bank_details: (s) => can(s, 'adminhub'),
     suppliers: (s) => s.role === 'admin' || s.role === 'purchase',
     stages_master: (s) => can(s, 'productdata'),
+    products: (s) => can(s, 'productdata') || can(s, 'poinbox'), bom_entries: (s) => can(s, 'productdata') || can(s, 'poinbox'),
+    routings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
   };
+  // Generated column code_norm (= norm_code(part_no / product_code)) and timestamps, like the database.
+  const derive = (table: string, r: Row) => {
+    if (['products', 'bom_entries'].includes(table)) r.code_norm = normCode(r.part_no);
+    if (table === 'routings') r.code_norm = normCode(r.product_code);
+    if (['products', 'bom_entries', 'routings'].includes(table)) { r.updated_at = new Date(Date.now() + (tick++)).toISOString(); r.created_at ??= r.updated_at; }
+    return r;
+  };
+  let tick = 0;
+  tables.products.forEach((r) => derive('products', r));
 
   const factory = (token?: string): Db => {
     // Tokens are either the short test names below or a JWT whose `sub` is the staff ID (browser tests).
@@ -91,7 +115,10 @@ export function makeFakeDb() {
         if (q.op === 'insert') {
           if (!w) return err('new row violates row-level security policy', '42501');
           if (t.some((r) => r.id === q.payload.id) || dup(q.payload)) return err('duplicate key value', '23505');
-          const nr = { ...q.payload, version: 1 }; t.push(nr); return { data: [shape(nr)], error: null };
+          const nr = derive(table, { ...q.payload, version: 1 });
+          if (table === 'products' && t.some((r) => r.code_norm === nr.code_norm)) return err('duplicate key value', '23505');
+          if (table === 'routings' && t.some((r) => r.code_norm === nr.code_norm && r.route_version === nr.route_version)) return err('duplicate key value', '23505');
+          t.push(nr); return { data: [shape(nr)], error: null };
         }
         if (q.op === 'upsert') {
           if (!w) return err('new row violates row-level security policy', '42501');
@@ -111,7 +138,7 @@ export function makeFakeDb() {
             if ('version' in q.payload && q.payload.version !== h.version) return err('stale_row', '40001');
             if (dup({ ...h, ...q.payload }, h)) return err('duplicate key value', '23505');
           }
-          hits.forEach((h) => { const v = h.version; Object.assign(h, q.payload); h.version = v + 1; });
+          hits.forEach((h) => { const v = h.version; Object.assign(h, q.payload); h.version = v + 1; derive(table, h); });
           return { data: hits.map(shape), error: null };
         }
         if (q.op === 'delete') {
