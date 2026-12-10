@@ -25,7 +25,7 @@ export const NAV: NavGroup[] = [
   { key: 'inventory', title: 'Inventory', items: [
     { path: '/finished-goods', label: 'Finished Goods', icon: 'ti-box', area: 'fgtools', ready: true },
     { path: '/raw-material', label: 'Raw Material Inventory', icon: 'ti-package', area: 'rminv', ready: true },
-    { path: '/tools', label: 'Tools', icon: 'ti-tools', area: 'fgtools' },
+    { path: '/tools', label: 'Tools', icon: 'ti-tools', area: 'fgtools', ready: true },
   ] },
   { key: 'quality', title: 'Quality Management', items: [
     { path: '/qc', label: 'QC Dashboard', icon: 'ti-clipboard-check', area: 'qc', ready: true },

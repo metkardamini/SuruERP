@@ -49,6 +49,9 @@ export function makeFakeDb() {
       { id: 'FGM-2', fg_item_id: 'INV-0001', fg_batch_id: null, type: 'allocate', qty: 10, order_id: 'ORD-OLD', dispatch_id: null, reason: 'Reserved', moved_at: '2026-12-01T06:00:00Z' },
     ],
     dispatches: [],
+    tools: [{ id: 'TL-0001', name: 'Vernier caliper 0-150', qty: 3, inducted_on: '2026-01-10', calibration: { lastOn: '2026-06-01', dueOn: '2027-06-01', result: 'ok' }, version: 1 }, { id: 'TL-0002', name: 'Micrometer 25-50', qty: 1, inducted_on: '2026-01-10', calibration: { lastOn: '2025-06-01', dueOn: '2026-06-01', result: 'ok' }, version: 1 }],
+    tool_movements: [],
+    tool_calibrations: [],
     dispatch_lines: [],
     purchase_orders: [{ id: 'PO-0001', po_no: '4500001', customer_id: 'CUS-001', customer_name: 'Demo Customer 1', po_date: '2026-12-01', due_date: '2026-12-31', plant_no: null, source: 'manual', status: 'open', is_re_received: false, re_received_from_id: null, extra: {}, created_at: '2026-12-01T05:00:00Z', version: 1 }],
     po_items: [
@@ -65,7 +68,7 @@ export function makeFakeDb() {
     company_settings: [{ id: 1, name: 'Suru Industries', short_name: 'S', tagline: 'Precision Manufacturing', address: 'Malegaon MIDC, Sinnar', gst: null, pan: null, phone: null, email: null, brand_color: '#F5C518', version: 1 }],
   };
   const inUse = new Set(['STG-003']); // a stage referenced by an order
-  const counters: Record<string, number> = { CUS: 1, SUP: 1, STG: 3, ST: 9, PT: 2, BOM: 0, RTG: 0, PO: 1, POI: 2, ORD: 0, STK: 2, RM: 0, LOT: 1 };
+  const counters: Record<string, number> = { TL: 2, CUS: 1, SUP: 1, STG: 3, ST: 9, PT: 2, BOM: 0, RTG: 0, PO: 1, POI: 2, ORD: 0, STK: 2, RM: 0, LOT: 1 };
   const pins: Record<string, string> = {};
   const unique: Record<string, string[]> = { suppliers: ['code'], stages_master: ['name'] };
   const keyOf: Record<string, string[]> = { role_permissions: ['role', 'area'], supplier_bank_details: ['supplier_id'] };
@@ -80,6 +83,7 @@ export function makeFakeDb() {
     rm_stock: (s) => can(s, 'rminv') || can(s, 'inward') || can(s, 'prodqueue'),
     rm_orders: (s) => can(s, 'procurement') || can(s, 'inward') || can(s, 'prodqueue') || can(s, 'qc'),
     dispatches: (s) => ['admin', 'dispatch'].includes(s.role),
+    tools: (s) => can(s, 'fgtools'),
     products: (s) => can(s, 'productdata') || can(s, 'poinbox'), bom_entries: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     routings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     purchase_orders: (s) => can(s, 'poinbox'), po_items: (s) => can(s, 'poinbox'),
@@ -405,6 +409,23 @@ export function makeFakeDb() {
         if (d.status !== 'dispatched') return refuse('BAD_STATE', 'Only a dispatched shipment can be reversed.');
         for (const l of lines) { const o = order(l.order_id)!; const fi = fgItemFor(o.customer_item_no); fgMv(fi, 'customer_return', l.qty, o.id, 'Dispatch reversed', d.id); fgMv(fi, 'allocate', l.qty, o.id, 'Dispatch reversed', d.id); o.qty_dispatched -= l.qty; o.status = o.qty_dispatched > 0 ? 'partially_dispatched' : 'ready_for_dispatch'; }
         d.status = 'cancelled'; d.extra = { reverse_reason: args.p_reason }; return { data: null, error: null };
+      }
+      if (['tool_issue', 'tool_return', 'record_calibration'].includes(name)) {
+        if (!can(me, 'fgtools')) return refuse('NOT_ALLOWED', 'Only FG / tools roles can do this.');
+        const t = tables.tools.find((x) => x.id === args.p_tool_id); if (!t) return refuse('NOT_FOUND', 'Tool not found.');
+        if (name === 'record_calibration') { t.calibration = { lastOn: args.p_calibrated_on, dueOn: args.p_due_on, result: args.p_result, certificateNo: args.p_certificate_no }; tables.tool_calibrations.push({ id: `TLC-${tables.tool_calibrations.length + 1}`, tool_id: t.id, calibrated_on: args.p_calibrated_on, due_on: args.p_due_on, result: args.p_result, certificate_no: args.p_certificate_no }); return { data: 'TLC', error: null }; }
+        const holder = staff.find((x) => x.id === args.p_staff_id)?.name ?? args.p_holder_name;
+        const out = -tables.tool_movements.filter((m) => m.tool_id === t.id).reduce((n, m) => n + m.qty, 0);
+        if (name === 'tool_issue') {
+          if (t.calibration?.dueOn < '2026-12-10' || t.calibration?.result === 'failed') return refuse('CALIBRATION_DUE', `Calibration was due on ${t.calibration.dueOn}: the tool cannot be issued.`);
+          if (Number(args.p_qty) > t.qty - out) return refuse('TOOL_SHORT', `Only ${t.qty - out} available.`);
+          tables.tool_movements.push({ id: `TLM-${tables.tool_movements.length + 1}`, tool_id: t.id, type: 'issue', qty: -Number(args.p_qty), holder_name: holder, staff_id: args.p_staff_id, note: args.p_note, moved_at: new Date().toISOString() });
+        } else {
+          const held = -tables.tool_movements.filter((m) => m.tool_id === t.id && m.holder_name === holder).reduce((n, m) => n + m.qty, 0);
+          if (Number(args.p_qty) > held) return refuse('RETURN_TOO_MUCH', `${holder} holds only ${held}.`);
+          tables.tool_movements.push({ id: `TLM-${tables.tool_movements.length + 1}`, tool_id: t.id, type: 'return', qty: Number(args.p_qty), holder_name: holder, staff_id: args.p_staff_id, note: args.p_note, moved_at: new Date(Date.now() + 1).toISOString() });
+        }
+        return { data: null, error: null };
       }
       if (['hold_order', 'resume_order', 'cancel_order', 'order_cancel_impact'].includes(name)) {
         if (!planner) return refuse('NOT_ALLOWED', 'Only Admin, Production Manager or PPC can do this.');
