@@ -107,18 +107,21 @@ const SupplierInput = z.object({
   if (s.email && !isValidEmail(s.email)) k.addIssue({ code: 'custom', path: ['email'], message: 'Enter a valid email address.' });
   if (s.ifsc && !isValidIFSC(s.ifsc)) k.addIssue({ code: 'custom', path: ['ifsc'], message: "IFSC doesn't look right — expected format: ABCD0123456." });
 });
-type SupIn = z.infer<typeof SupplierInput>;
-const supCols = (s: SupIn) => ({
-  name: s.name, code: s.code, contact: s.contact || null, phone: s.phone, email: s.email || null, city: s.city || null,
-  materials: s.materials || null, gst: s.gst.toUpperCase(), pan: s.pan.toUpperCase() || null, msme: s.msme || null,
-  terms: s.terms || null, lead_days: s.leadDays, vendor_type: s.vendorType || null, active: s.active,
-});
 const SUP_SELECT = '*,supplier_bank_details(bank,account_no,ifsc)';
 
-async function saveBank(db: ReturnType<typeof ctx>['db'], id: string, s: SupIn) {
-  if (!s.bank && !s.accountNo && !s.ifsc) return;
-  const r = await db.from('supplier_bank_details').upsert({ supplier_id: id, bank: s.bank || null, account_no: s.accountNo || null, ifsc: s.ifsc.toUpperCase() || null }, { onConflict: 'supplier_id' });
-  if (r.error) throw fromDb(r.error, 'vendor bank detail');
+// Vendor + bank details are saved together by the database (save_supplier: all or nothing, unique code,
+// bank details only for Admin / Purchase, clearing every bank field removes them).
+const fieldFor: Record<string, string> = { duplicate_code: 'code', duplicate_name: 'name' };
+const withField = (e: ApiError) => (fieldFor[e.code] ? Object.assign(e, { field: fieldFor[e.code] }) : e);
+
+async function saveSupplier(req: Parameters<typeof ctx>[0], id: string | null, version: number | null) {
+  const { db } = ctx(req);
+  const s = parse(SupplierInput, req.body);
+  const r = await db.rpc('save_supplier', { p_id: id, p_version: version, p: { ...s, gst: s.gst.toUpperCase(), pan: s.pan.toUpperCase(), ifsc: s.ifsc.toUpperCase() } });
+  if (r.error) throw withField(fromDb(r.error, 'vendor'));
+  const row = await db.from('suppliers').select(SUP_SELECT).eq('id', r.data as string);
+  if (row.error) throw fromDb(row.error, 'vendor');
+  return toSupplier((row.data as SupRow[])[0]);
 }
 
 supplierRoutes.get('/', async (req, res, next) => {
@@ -129,27 +132,13 @@ supplierRoutes.get('/', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 supplierRoutes.post('/', async (req, res, next) => {
-  try {
-    const { db } = ctx(req);
-    const s = parse(SupplierInput, req.body);
-    const id = await db.rpc('next_id', { p_prefix: 'SUP' });
-    if (id.error) throw fromDb(id.error, 'vendor');
-    const r = await db.from('suppliers').insert({ id: id.data as string, ...supCols(s) }).select('*');
-    if (r.error) throw fromDb(r.error, 'vendor');
-    await saveBank(db, id.data as string, s);
-    res.status(201).json(toSupplier({ ...(r.data as SupRow[])[0], supplier_bank_details: { bank: s.bank, account_no: s.accountNo, ifsc: s.ifsc.toUpperCase() } }));
-  } catch (e) { next(e); }
+  try { res.status(201).json(await saveSupplier(req, null, null)); } catch (e) { next(e); }
 });
 supplierRoutes.put('/:id', async (req, res, next) => {
   try {
-    const { db } = ctx(req);
-    const s = parse(SupplierInput, req.body);
+    parse(SupplierInput, req.body);
     const version = needVersion(req.body);
-    const r = await db.from('suppliers').update({ ...supCols(s), version }).eq('id', req.params.id).select('*');
-    if (r.error) throw fromDb(r.error, 'vendor');
-    if (!r.data?.length) throw noRows('vendors');
-    await saveBank(db, req.params.id, s);
-    res.json(toSupplier({ ...(r.data as SupRow[])[0], supplier_bank_details: { bank: s.bank, account_no: s.accountNo, ifsc: s.ifsc.toUpperCase() } }));
+    res.json(await saveSupplier(req, req.params.id, version));
   } catch (e) { next(e); }
 });
 
@@ -190,9 +179,11 @@ stageRoutes.put('/:id', async (req, res, next) => {
     const { db } = ctx(req);
     const s = parse(StageInput, req.body);
     const version = needVersion(req.body);
-    const r = await db.from('stages_master').update({ name: s.name, category: s.category, can_qc_after: s.canQcAfter, version }).eq('id', req.params.id).select('*');
+    // The database renames the stage and moves production staff assigned to the old name onto the new one.
+    const u = await db.rpc('update_stage', { p_id: req.params.id, p_version: version, p_name: s.name, p_category: s.category, p_can_qc_after: s.canQcAfter });
+    if (u.error) throw withField(fromDb(u.error, 'stage'));
+    const r = await db.from('stages_master').select('*').eq('id', req.params.id);
     if (r.error) throw fromDb(r.error, 'stage');
-    if (!r.data?.length) throw noRows('stages');
     res.json(toStage((r.data as StageRow[])[0]));
   } catch (e) { next(e); }
 });
@@ -207,16 +198,12 @@ stageRoutes.delete('/:id', async (req, res, next) => {
     res.status(204).end();
   } catch (e) { next(e); }
 });
-// New order of the list: [id, id, ...] top to bottom.
+// New order of the whole list: [id, id, ...] top to bottom, saved in one step.
 stageRoutes.post('/reorder', async (req, res, next) => {
   try {
-    const { db } = ctx(req);
-    const { ids } = parse(z.object({ ids: z.array(z.string()).min(1) }), req.body);
-    for (let i = 0; i < ids.length; i++) {
-      const r = await db.from('stages_master').update({ sort_order: i + 1 }).eq('id', ids[i]).select('id');
-      if (r.error) throw fromDb(r.error, 'stage');
-      if (!r.data?.length) throw noRows('stages');
-    }
+    const { ids } = parse(z.object({ ids: z.array(z.string()).min(1, 'Stage order is required.') }), req.body);
+    const r = await ctx(req).db.rpc('reorder_stages', { p_ids: ids });
+    if (r.error) throw fromDb(r.error, 'stage');
     res.status(204).end();
   } catch (e) { next(e); }
 });

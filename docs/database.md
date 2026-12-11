@@ -289,3 +289,17 @@ Earlier checks with 016 in place: 001 13/13, 003 12/12, 005 10/10, 006 17/17, 00
 | SCN-052 RM release on cancellation | 008 E8 (draft RM orders cancelled); RM already issued is returned with `return_rm` (G12–G13) |
 | SCN-053 Reservation release / reassignment | 008 G6 |
 | SCN-054 RM not deducted at acceptance | 008 A4 |
+
+## Admin masters (migrations 018, 019 — 11 Dec 2026)
+
+Both are pure add / replace (no `DROP`, no data removed) and were applied to Supabase on 11 Dec.
+
+| Function / rule | Who | What it does |
+| --- | --- | --- |
+| `save_supplier(id, version, data)` | Admin adds; Admin and Purchase edit | Saves the vendor and its bank details together (all or nothing). New vendor ID from the server. Vendor code must be unique, ignoring case and spaces (`DUPLICATE_CODE`). Name, code, phone and GST required (`INVALID`; format checks are in the API with the original ERP messages). Clearing every bank field removes the bank row. Stale version refused (40001). Purchase adding a vendor is refused (`NOT_ALLOWED`, BR-PROC-004). |
+| `update_stage(id, version, name, category, qc_after)` | anyone with Product data (Admin, Production Manager, PPC) | Edits an Operation Master stage. A rename is carried to production staff assignments (`staff.stages`), so they keep working on the renamed stage; existing orders keep the stage name they were planned with. Duplicate name (`DUPLICATE_NAME`), blank name, stale version refused. |
+| `reorder_stages(ids)` | same | Saves the whole new order in one step; refuses a list that doesn't contain every stage exactly once (someone added or deleted a stage meanwhile). |
+| `role_permissions` security rule | Admin only | Was "anyone with the Admin hub area", who could then give themselves every area. |
+| `suppliers` add rule | Admin only | BR-PROC-004 / TC-PROC-003. Edits stay Admin + Purchase; bank details stay readable by Admin + Purchase only. |
+
+Checks: `supabase/tests/009_admin_masters_checks.sql`, 22 checks, all PASS on live 11 Dec 2026.

@@ -22,6 +22,8 @@ export const NAV: NavGroup[] = [
     { path: '/customers', label: 'Customer master', icon: 'ti-users', area: 'poinbox', ready: true },
     { path: '/products', label: 'Product master', icon: 'ti-box', area: 'productdata', ready: true },
     { path: '/drawings', label: 'Drawing register', icon: 'ti-file-type-pdf', area: 'productdata', ready: true },
+    // Purchase keeps vendors (and their bank details) up to date; Admin opens Vendors from the Admin hub as in the original.
+    { path: '/vendors', label: 'Vendor management', icon: 'ti-building-factory-2', roles: ['purchase'], ready: true },
   ] },
   { key: 'inventory', title: 'Inventory', items: [
     { path: '/finished-goods', label: 'Finished Goods', icon: 'ti-box', area: 'fgtools', ready: true },
@@ -36,7 +38,7 @@ export const NAV: NavGroup[] = [
     { path: '/admin', label: 'Admin', icon: 'ti-layout-grid', area: 'adminhub', ready: true },
     { path: '/organization', label: 'Organization Profile', icon: 'ti-building', area: 'adminhub', ready: true },
     { path: '/operations', label: 'Operation Master', icon: 'ti-list-check', area: 'adminhub', ready: true },
-    { path: '/roles', label: 'Roles & Permissions', icon: 'ti-shield-lock', area: 'adminhub', ready: true },
+    { path: '/roles', label: 'Roles & Permissions', icon: 'ti-shield-lock', roles: ['admin'], ready: true },
   ] },
   { key: 'history', title: 'History', items: [
     { path: '/history', label: 'Sale Order History', icon: 'ti-history', area: 'history', ready: true },
@@ -48,7 +50,7 @@ export const NAV: NavGroup[] = [
 // Pages opened from the Admin hub tiles (not in the sidebar), with the area that opens them.
 export const HUB_PAGES: NavItem[] = [
   { path: '/staff', label: 'Staff Master', icon: 'ti-id-badge-2', area: 'adminhub', ready: true },
-  { path: '/vendors', label: 'Vendor management', icon: 'ti-building-factory-2', area: 'adminhub', ready: true },
+  { path: '/vendors', label: 'Vendor management', icon: 'ti-building-factory-2', area: 'adminhub', roles: ['purchase'], ready: true },
 ];
 
 export const ROLE_LABEL: Record<string, string> = { admin: 'Admin', staff: 'Production', store: 'Store', qi: 'QC Engineer', prodmgr: 'Prod. Manager', ppc: 'PPC', purchase: 'Purchase', dispatch: 'Dispatch' };

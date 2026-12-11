@@ -1,23 +1,26 @@
 import { useQuery } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../../lib/api';
+import { useAuth } from '../../auth/AuthContext';
 
 type Counted = { active: boolean }[];
 
 // Admin hub — the same tiles as the original ERP's Admin page.
 export function AdminHub() {
   const go = useNavigate();
+  const { me } = useAuth();
   const cus = useQuery({ queryKey: ['customers'], queryFn: () => api<Counted>('/customers') });
   const sup = useQuery({ queryKey: ['suppliers'], queryFn: () => api<Counted>('/suppliers') });
   const stf = useQuery({ queryKey: ['staff'], queryFn: () => api<Counted>('/staff') });
   const tiles = [
     { icon: 'ti-users', title: 'Customer master', sub: `${cus.data?.length ?? 0} customers`, to: '/customers' },
     { icon: 'ti-building-factory-2', title: 'Vendor management', sub: `${sup.data?.filter((s) => s.active).length ?? 0} vendors`, to: '/vendors' },
-    { icon: 'ti-file-description', title: 'Drawing register', sub: 'Coming soon', to: '' },
+    { icon: 'ti-file-description', title: 'Drawing register', sub: 'Drawings and revisions', to: '/drawings' },
     { icon: 'ti-id-badge-2', title: 'Staff Master', sub: `${stf.data?.filter((s) => s.active).length ?? 0} staff members`, to: '/staff' },
     { icon: 'ti-building', title: 'Organization Profile', sub: 'Name, logo colour, address & legal', to: '/organization' },
     { icon: 'ti-list-check', title: 'Operation Master', sub: 'Stages used in routing and orders', to: '/operations' },
-    { icon: 'ti-shield-lock', title: 'Roles & Permissions', sub: 'Control what each role can access', to: '/roles' },
+    // Roles & Permissions: Admin only (someone given the Admin hub must not be able to widen their own access).
+    ...(me?.staff.role === 'admin' ? [{ icon: 'ti-shield-lock', title: 'Roles & Permissions', sub: 'Control what each role can access', to: '/roles' }] : []),
   ];
   return (
     <div>

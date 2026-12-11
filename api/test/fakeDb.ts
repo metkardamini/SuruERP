@@ -77,8 +77,8 @@ export function makeFakeDb() {
   const can = (s: Row, area: string) => s.role === 'admin' || perms.some((p) => p.role === s.role && p.area === area && p.allowed);
   const writers: Record<string, (s: Row) => boolean> = {
     customers: (s) => can(s, 'poinbox') || can(s, 'adminhub'),
-    staff: (s) => can(s, 'adminhub'), role_permissions: (s) => can(s, 'adminhub'), company_settings: (s) => can(s, 'adminhub'),
-    supplier_bank_details: (s) => can(s, 'adminhub'),
+    staff: (s) => can(s, 'adminhub'), role_permissions: (s) => s.role === 'admin', company_settings: (s) => can(s, 'adminhub'),
+    supplier_bank_details: (s) => s.role === 'admin' || s.role === 'purchase',
     suppliers: (s) => s.role === 'admin' || s.role === 'purchase',
     stages_master: (s) => can(s, 'productdata'),
     rm_stock: (s) => can(s, 'rminv') || can(s, 'inward') || can(s, 'prodqueue'),
@@ -152,6 +152,52 @@ export function makeFakeDb() {
         if (!/^\d{4}$/.test(args.p_new_pin)) return err('PIN must be exactly 4 digits', 'P0001');
         if (args.p_staff_id === me.id && (pins[me.id] ?? ({ 'ST-001': '1111', 'ST-003': '3333', 'ST-004': '4444', 'ST-005': '5005' } as Record<string, string>)[me.id]) !== args.p_current_pin) return err('Current PIN is incorrect', 'P0001');
         pins[args.p_staff_id] = args.p_new_pin; return { data: null, error: null };
+      }
+      // Admin masters (migration 018): same refusals as the database functions.
+      if (name === 'save_supplier') {
+        const ref = (c: string, m: string) => err(`${c}: ${m}`, 'P0001');
+        if (!['admin', 'purchase'].includes(me.role)) return ref('NOT_ALLOWED', 'Only Admin and Purchase can change vendors.');
+        if (!args.p_id && me.role !== 'admin') return ref('NOT_ALLOWED', 'Only Admin can add a new vendor.');
+        const p = args.p as Row; const t = (k: string) => String(p[k] ?? '').trim();
+        if (!t('name')) return ref('INVALID', 'Vendor name is required.');
+        if (!t('code')) return ref('INVALID', 'Code is required.');
+        const key = (c: unknown) => String(c ?? '').replace(/\s/g, '').toUpperCase();
+        if (tables.suppliers.some((x) => key(x.code) === key(p.code) && x.id !== args.p_id)) return ref('DUPLICATE_CODE', `A vendor with code ${t('code')} already exists.`);
+        const cols = { code: t('code'), name: t('name'), contact: t('contact') || null, phone: t('phone'), email: t('email') || null, city: t('city') || null, materials: t('materials') || null,
+          gst: t('gst').toUpperCase(), pan: t('pan').toUpperCase() || null, msme: t('msme') || null, terms: t('terms') || null, lead_days: p.leadDays ?? null, vendor_type: t('vendorType') || null, active: p.active ?? true };
+        let id = args.p_id as string | null;
+        if (!id) { id = `SUP-${String(++counters.SUP).padStart(3, '0')}`; tables.suppliers.push({ id, ...cols, extra: {}, version: 1 }); }
+        else {
+          const row = tables.suppliers.find((x) => x.id === id);
+          if (!row) return ref('NOT_FOUND', `Vendor ${id} not found.`);
+          if (row.version !== args.p_version) return err('stale_row', '40001');
+          Object.assign(row, cols, { version: row.version + 1 });
+        }
+        const bank = { bank: t('bank') || null, account_no: t('accountNo') || null, ifsc: t('ifsc').toUpperCase() || null };
+        tables.supplier_bank_details = tables.supplier_bank_details.filter((b) => b.supplier_id !== id);
+        if (bank.bank || bank.account_no || bank.ifsc) tables.supplier_bank_details.push({ supplier_id: id, ...bank, version: 1 });
+        return { data: id, error: null };
+      }
+      if (name === 'update_stage' || name === 'reorder_stages') {
+        const ref = (c: string, m: string) => err(`${c}: ${m}`, 'P0001');
+        if (!can(me, 'productdata')) return ref('NOT_ALLOWED', 'You do not have permission to change stages.');
+        const st = tables.stages_master;
+        if (name === 'reorder_stages') {
+          const ids = args.p_ids as string[];
+          if (ids.length !== st.length || new Set(ids).size !== st.length || !ids.every((i) => st.some((x) => x.id === i))) return ref('INVALID', 'The stage list changed while you were reordering. Reload and try again.');
+          ids.forEach((i, n) => { const x = st.find((y) => y.id === i)!; if (x.sort_order !== n + 1) { x.sort_order = n + 1; x.version += 1; } });
+          return { data: null, error: null };
+        }
+        const nm = String(args.p_name ?? '').trim();
+        if (!nm) return ref('INVALID', 'Stage name is required.');
+        const row = st.find((x) => x.id === args.p_id);
+        if (!row) return ref('NOT_FOUND', `Stage ${args.p_id} not found.`);
+        if (st.some((x) => x.id !== row.id && x.name.trim().toLowerCase() === nm.toLowerCase())) return ref('DUPLICATE_NAME', `A stage called "${nm}" already exists.`);
+        if (row.version !== args.p_version) return err('stale_row', '40001');
+        const old = row.name;
+        Object.assign(row, { name: nm, category: args.p_category, can_qc_after: args.p_can_qc_after, version: row.version + 1 });
+        if (old !== nm) staff.forEach((s) => { if (s.stages.includes(old)) s.stages = s.stages.map((x: string) => (x === old ? nm : x)); });
+        return { data: null, error: null };
       }
       // Sale Order business functions (the real rules live in the database; these mirror the refusals the API passes on).
       const line = (id: string) => tables.po_items.find((x) => x.id === id);
@@ -511,7 +557,7 @@ export function makeFakeDb() {
         const match = (r: Row) => q.filters.every(([c, v]: [string, unknown]) => r[c] === v);
         const shape = (r: Row) => {
           const o = table === 'staff' ? pub(r) : structuredClone(r);
-          if (table === 'suppliers' && String(q.columns ?? '').includes('supplier_bank_details')) o.supplier_bank_details = tables.supplier_bank_details.find((b) => b.supplier_id === r.id) ?? null;
+          if (table === 'suppliers' && String(q.columns ?? '').includes('supplier_bank_details')) o.supplier_bank_details = !['admin', 'purchase'].includes(me.role) ? null : (tables.supplier_bank_details.find((b) => b.supplier_id === r.id) ?? null);
           return o;
         };
         if (q.op === 'select') return { data: (t ?? []).filter(match).sort((a, b) => (q.order ? (a[q.order] > b[q.order] ? 1 : -1) : 0)).map(shape), error: null };

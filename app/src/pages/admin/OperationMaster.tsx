@@ -35,7 +35,7 @@ export function OperationMaster() {
         <div style={{ fontSize: 16, fontWeight: 700 }}>Operation Master</div>
         <button className="btn primary sm" onClick={() => setEditing('new')}><i className="ti ti-plus" /> Add stage</button>
       </div>
-      <div style={{ fontSize: 11, color: '#888', marginBottom: 16 }}>These stages appear in Routing and order acceptance. Changes apply immediately to all new orders.</div>
+      <div style={{ fontSize: 11, color: '#888', marginBottom: 16 }}>These stages appear in Routing and order acceptance. Changes apply immediately to all new orders. Renaming a stage keeps the production staff assigned to it; existing orders keep the name they were planned with.</div>
       {list.error && <div className="serr show" role="alert">{(list.error as Error).message}</div>}
       <div className="panel" style={{ padding: 14 }}>
         {list.isLoading && <div className="empty">Loading…</div>}
@@ -69,7 +69,7 @@ function StageForm({ initial, onClose }: { initial: Stage | null; onClose: () =>
   const save = useMutation({
     mutationFn: () => initial ? api<Stage>(`/stages/${initial.id}`, { method: 'PUT', body: { ...f, version: initial.version } }) : api<Stage>('/stages', { method: 'POST', body: f }),
     onSuccess: () => { void qc.invalidateQueries({ queryKey: ['stages'] }); toast(initial ? 'Stage updated.' : 'Stage added.'); onClose(); },
-    onError: (e) => { const ae = e as ApiError; setErr({ msg: ae.message, field: ae.field }); },
+    onError: (e) => { const ae = e as ApiError; setErr({ msg: ae.message, field: ae.field }); if (ae.code === 'stale') void qc.invalidateQueries({ queryKey: ['stages'] }); },
   });
   const submit = (e: FormEvent) => { e.preventDefault(); setErr(null); if (!f.name.trim()) return setErr({ msg: 'Stage name required.', field: 'name' }); save.mutate(); };
   return (

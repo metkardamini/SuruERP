@@ -2,6 +2,7 @@ import { useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { useToast } from '../../lib/toast';
+import { useAuth } from '../../auth/AuthContext';
 
 export type Vendor = {
   id: string; code: string; name: string; contact: string; phone: string; email: string; city: string; materials: string;
@@ -17,6 +18,8 @@ const toForm = (v: Vendor): Form => ({ ...v, leadDays: v.leadDays == null ? '' :
 // Vendor management — same layout as the original ERP page (outsourced job records arrive with Procurement).
 export function Vendors() {
   const toast = useToast();
+  const { me } = useAuth();
+  const canAdd = me?.staff.role === 'admin'; // BR-PROC-004: vendor creation is Admin-only (Purchase edits)
   const qc = useQueryClient();
   const list = useQuery({ queryKey: ['suppliers'], queryFn: () => api<Vendor[]>('/suppliers') });
   const [q, setQ] = useState('');
@@ -34,7 +37,7 @@ export function Vendors() {
     <div>
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14 }}>
         <div style={{ fontSize: 16, fontWeight: 700 }}>Vendor management</div>
-        <button className="btn primary sm" onClick={() => setEditing('new')}><i className="ti ti-plus" /> Add new vendor</button>
+        {canAdd && <button className="btn primary sm" onClick={() => setEditing('new')}><i className="ti ti-plus" /> Add new vendor</button>}
       </div>
       <div className="g3" style={{ marginBottom: 14 }}>
         <div className="tile" style={{ padding: '12px 14px' }}><div className="tl" style={{ fontSize: 9 }}>Total vendors</div><div className="tv" style={{ fontSize: 22 }}>{all.length}</div></div>
@@ -67,6 +70,8 @@ export function Vendors() {
 
 function VendorForm({ initial, onClose }: { initial: Vendor | null; onClose: () => void }) {
   const toast = useToast();
+  const { me } = useAuth();
+  const seesBank = ['admin', 'purchase'].includes(me?.staff.role ?? ''); // bank details: Admin and Purchase only
   const qc = useQueryClient();
   const [f, setF] = useState<Form>(initial ? toForm(initial) : EMPTY);
   const [err, setErr] = useState<{ msg: string; field?: string } | null>(null);
@@ -96,7 +101,7 @@ function VendorForm({ initial, onClose }: { initial: Vendor | null; onClose: () 
         <div className="divr" />
         <div className="fr3">{inp('gst', 'GST', true, { maxLength: 15 })}{inp('pan', 'PAN', false, { maxLength: 10 })}{inp('msme', 'MSME')}</div>
         <div className="divr" />
-        <div className="fr3">{inp('bank', 'Bank')}{inp('accountNo', 'Account no.')}{inp('ifsc', 'IFSC')}</div>
+        {seesBank && <div className="fr3">{inp('bank', 'Bank')}{inp('accountNo', 'Account no.')}{inp('ifsc', 'IFSC', false, { maxLength: 11 })}</div>}
         <div className="fr3">
           <div className="fg"><label>Payment terms</label><select aria-label="Payment terms" value={f.terms} onChange={set('terms')}><option value="">Select...</option>{TERMS.map((t) => <option key={t}>{t}</option>)}{f.terms && !TERMS.includes(f.terms) && <option>{f.terms}</option>}</select></div>
           {inp('leadDays', 'Lead time (days)', false, { type: 'number' })}

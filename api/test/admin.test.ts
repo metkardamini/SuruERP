@@ -60,16 +60,16 @@ describe('vendors', () => {
   });
   it('V4 duplicate vendor code refused', async () => {
     const r = await request(app).post('/api/suppliers').set(admin).send({ ...vendor, code: 'SUP-DEMO-001' });
-    expect(r.status).toBe(409); expect(r.body.error.code).toBe('duplicate');
+    expect(r.status).toBe(409); expect(r.body.error.code).toBe('duplicate_code'); expect(r.body.error.field).toBe('code');
   });
   it('V5 edit / deactivate with version; production staff cannot', async () => {
     const r = await request(app).put('/api/suppliers/SUP-001').set(admin).send({ ...vendor, code: 'SUP-DEMO-001', active: false, version: 1 });
     expect(r.status).toBe(200); expect(r.body).toMatchObject({ active: false, version: 2 });
     expect((await request(app).put('/api/suppliers/SUP-001').set(staff).send({ ...vendor, version: 2 })).status).toBe(403);
   });
-  it('V6 purchase can add a vendor without bank details', async () => {
+  it('V6 admin can add a vendor without bank details', async () => {
     const { bank: _b, accountNo: _a, ifsc: _i, ...noBank } = vendor;
-    expect((await request(app).post('/api/suppliers').set(purchase).send(noBank)).status).toBe(201);
+    expect((await request(app).post('/api/suppliers').set(admin).send(noBank)).status).toBe(201);
   });
 });
 

@@ -3,6 +3,54 @@
 Running log of the React + Node rebuild: what was built each day, choices made on Damini's behalf, and open questions.
 Newest entry first.
 
+## 11 Dec 2026 — Admin masters (Suppliers, Organization Profile, Operation Master, Roles & Permissions, Staff)
+
+**Where it started:** these five screens were already built on 9 Dec (commit 3598dbb). Today was a second pass against the
+business rules and the build rules, fixing the gaps below. Note: the rest of the app (Products, Sale Orders, Production, QC, RM,
+FG / Dispatch, Tools, History, Job work) was also built on 10 Dec in commits that have no entry in this log.
+
+**What works now**
+- **Vendors:** Admin adds vendors; Admin and Purchase edit them. A vendor and its bank details are saved together — either both
+  are saved or neither. Bank details are visible only to Admin and Purchase (other roles don't see the fields). Clearing all bank
+  fields removes them. Vendor code must be unique (ignoring capitals and spaces) and the Code field is highlighted. GST / PAN /
+  IFSC / email / phone checks use the original ERP messages. If someone else saved the vendor first, the save is refused with
+  "reload and try again". Purchase now has **Vendor management** in the Masters menu (they could not open it before).
+- **Operation Master:** renaming a stage keeps the production staff assigned to it (before, a rename silently took the stage
+  away from them, so they could no longer work on new orders at that stage). Moving a stage up / down is saved in one step.
+  Duplicate names, blank names and stale saves are refused with clear messages.
+- **Roles & Permissions:** Admin only, in the menu, the Admin hub and the database. Before, anyone given the "Admin hub" area could
+  open it and give themselves every area.
+- **Organization Profile, Staff** (add with role + stages, set / reset PIN, deactivate): unchanged and re-tested.
+- Admin hub: the Drawing register tile now opens the Drawing register (it said "coming soon").
+- Database: migrations 018 and 019 applied to Supabase (add / replace only). Details in `docs/database.md` → "Admin masters".
+
+**Tests:** database 22/22 PASS on live (`009_admin_masters_checks.sql`); API 170/170 (new `admin_masters.test.ts`, 25 tests);
+browser 187/187 across all 15 browser tests (new `test_admin_masters.py` 15/15, zero console errors besides the 5 refusals it
+causes on purpose); typecheck clean. Security advisors: nothing new (the three new functions show the usual "callable by
+signed-in users" note; they check roles inside).
+
+**Scenario workbooks for this module:** TC-PROC-003 (Procurement adding a vendor is blocked) — covered (API M1b, database P1–P2,
+browser M1b). SCN-043 / TC-PROC-002 (vendor suggested from its materials list) — covered by the 10 Dec functions (008 A15), not a
+screen today. The workbooks have no other Admin-master scenarios; BR-VAL-001 (shared GST / PAN / IFSC / email / phone checks) is
+covered by API M2 and browser M2–M3.
+
+**Choices made on your behalf**
+1. **BR-PROC-004 "Vendor creation is Admin-only"** is followed: Purchase can edit vendors and their bank details but cannot add
+   one. Today's brief said bank details are for Admin and Purchase; that stays true.
+2. Purchase reaches Vendors from the Masters menu; Admin still opens it from the Admin hub tile, as in the original.
+3. Renaming a stage moves staff assignments to the new name; existing orders keep the old name (they were planned with it).
+4. Roles & Permissions is Admin-only even if Admin ticks "Admin hub" for another role.
+5. Vendor code uniqueness ignores capitals and spaces ("SUP-01" and " sup-01 " are the same vendor).
+
+**Status of the 10 Dec database work:** the 016 business functions are live on Supabase (the security advisor lists them and
+`batch_counters` exists) even though 016 is not in Supabase's migration list — it looks like it was pasted into the SQL editor.
+Nothing to do unless you want the migration list tidy.
+
+**Questions for you**
+1. Should Purchase also be able to **add** vendors? BR-PROC-004 says Admin only, so today they can't.
+2. Staff Master has no "edit stages / change role" for an existing person (the original ERP doesn't either). Do you want it?
+3. Logo upload on Organization Profile is still waiting (as agreed for today).
+
 ## 10 Dec 2026 — Database redesign, part 2: business functions + full SQL test suite
 
 **Built**

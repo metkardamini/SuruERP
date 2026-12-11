@@ -43,7 +43,8 @@ export function App() {
     <BrowserRouter>
       <Routes>
         <Route element={<AppShell />}>
-          {[...NAV.flatMap((g) => g.items), ...HUB_PAGES].map((i) => (
+          {/* One route per address; a hub page's entry (who may open it) wins over its sidebar copy. */}
+          {[...HUB_PAGES, ...NAV.flatMap((g) => g.items)].filter((i, n, all) => all.findIndex((x) => x.path === i.path) === n).map((i) => (
             <Route key={i.path} path={i.path} element={!allowed(i, can, me?.staff.role ?? '') ? <ComingSoon title="Not available for your role" /> : READY[i.path] ?? <ComingSoon title={i.label} />} />
           ))}
           <Route path="*" element={<ComingSoon title="Page not found" />} />
