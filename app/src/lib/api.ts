@@ -1,4 +1,4 @@
-import { supabase } from './supabase';
+import { supabase, SUPABASE_KEY } from './supabase';
 
 const BASE = (import.meta.env.VITE_API_URL ?? '').replace(/\/$/, '');
 
@@ -33,21 +33,26 @@ export type FileRef = { path: string; name: string; size: number; type: string; 
 export type FileKind = 'drawing' | 'product-doc' | 'qc-photo' | 'dispatch-doc' | 'po' | 'vendor-doc' | 'logo';
 export const MAX_FILE_MB = 20;
 
-/** Upload one file through the API (the user's own login applies). */
+/** Upload one file: the API checks it and gives a short-lived signed upload link; the file goes straight to the
+ *  private bucket (it never passes through the API server). Rows keep only the returned reference (its path). */
 export async function uploadFile(kind: FileKind, entity: string, file: File): Promise<FileRef> {
   if (file.size > MAX_FILE_MB * 1024 * 1024) throw new ApiError(413, 'too_large', `${file.name} is larger than ${MAX_FILE_MB} MB.`);
-  const { data } = await supabase.auth.getSession();
-  const token = data.session?.access_token;
-  const q = new URLSearchParams({ kind, entity, name: file.name });
+  if (!file.size) throw new ApiError(400, 'invalid', `${file.name} is empty.`);
+  const link = await api<{ url: string; token: string; file: FileRef }>('/files/upload-url', { method: 'POST', body: { kind, entity, name: file.name, size: file.size } });
+  const form = new FormData();
+  form.append('cacheControl', '3600');
+  form.append('', file);
   let res: Response;
   try {
-    res = await fetch(`${BASE}/api/files?${q}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: file });
+    res = await fetch(link.url, { method: 'PUT', headers: { 'x-upsert': 'false', apikey: SUPABASE_KEY }, body: form });
   } catch {
-    throw new ApiError(0, 'offline', 'Cannot reach the server. Check the internet connection and try again.');
+    throw new ApiError(0, 'offline', 'Cannot reach the file store. Check the internet connection and try again.');
   }
-  const json = await res.json().catch(() => null);
-  if (!res.ok) { const e = json?.error ?? {}; throw new ApiError(res.status, e.code ?? 'error', e.message ?? `Upload failed (${res.status}).`); }
-  return json as FileRef;
+  if (!res.ok) {
+    const j = await res.json().catch(() => null);
+    throw new ApiError(res.status, 'upload_failed', `Upload of ${file.name} failed${j?.message ? `: ${j.message}` : ` (${res.status})`}.`);
+  }
+  return link.file;
 }
 
 /** Open a stored file in a new tab through a short-lived signed link. */

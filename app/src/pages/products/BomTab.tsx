@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../../lib/api';
 import { useToast } from '../../lib/toast';
+import { useAuth } from '../../auth/AuthContext';
 import { type Bom, type Component, type Consumable, type Finished, type Material, type Product, type RmItem, type Vendor, fmtDate } from './types';
 
 type Form = {
@@ -30,6 +31,9 @@ function toForm(p: Product, b: Bom | null): Form {
 export function BomTab({ product, bom }: { product: Product; bom: Bom | null }) {
   const toast = useToast();
   const qc = useQueryClient();
+  const { me } = useAuth();
+  // BR-BOM-001: only Admin and PPC create or change a BOM; everyone else with Product data sees it read-only.
+  const editor = ['admin', 'ppc'].includes(me?.staff.role ?? '');
   const rm = useQuery({ queryKey: ['rm-stock'], queryFn: () => api<RmItem[]>('/rm-stock') });
   const vendors = useQuery({ queryKey: ['suppliers'], queryFn: () => api<Vendor[]>('/suppliers') });
   const products = useQuery({ queryKey: ['products'], queryFn: () => api<Product[]>('/products') });
@@ -108,6 +112,7 @@ export function BomTab({ product, bom }: { product: Product; bom: Bom | null }) 
         )}
       </div>
 
+      {!editor && <div className="ro-note" style={{ background: '#F2F2F7', borderRadius: 8, padding: '8px 12px', fontSize: 11.5, color: '#555', marginBottom: 12 }}><i className="ti ti-lock" /> Only Admin and PPC can create or change a BOM (BR-BOM-001). You can view it here.</div>}
       {err && <div className="serr show" role="alert">{err.msg}</div>}
       {bom && (
         <div style={{ background: 'var(--accent-soft)', border: '1px solid var(--accent)', borderRadius: 9, padding: '8px 12px', marginBottom: '.85rem', fontSize: 12, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
@@ -230,7 +235,7 @@ export function BomTab({ product, bom }: { product: Product; bom: Bom | null }) 
         </div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 12 }}>
-        <button className="btn primary" disabled={save.isPending} onClick={submit}>{save.isPending ? 'Saving…' : 'Save BOM entry'}</button>
+        {editor && <button className="btn primary" disabled={save.isPending} onClick={submit}>{save.isPending ? 'Saving…' : 'Save BOM entry'}</button>}
       </div>
     </div>
   );

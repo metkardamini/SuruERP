@@ -3,6 +3,66 @@
 Running log of the React + Node rebuild: what was built each day, choices made on Damini's behalf, and open questions.
 Newest entry first.
 
+## 12 Dec 2026 — Product data (Product master, BOM, Routing, Drawing register)
+
+**Where it started:** these screens were already built on 10 Dec (no log entry that day). Today was a second pass against the
+business rules and the build rules, fixing the gaps below.
+
+**What works now**
+- **New product needs its drawing (BR-PROD-004/005).** The Add product window has a Drawing section (type, number, revision, file).
+  Saving without a drawing file is refused with the original ERP message. The product and its drawing are saved together, and the
+  drawing appears in the Drawing register straight away (rev A / 01, current).
+- **Product Code is unique in any spelling** — spaces, dashes, capitals and leading zeros ("058221" = "58221"). The message names the
+  existing product. HSN message now matches the original ("should be 4 to 8 digits, numbers only").
+- **BOM: only Admin and PPC can create or change it (BR-BOM-001).** Production Manager and others see the BOM read-only with a note.
+  Each save is one step: first save REV.01, every later save the next revision with the old one kept in history (who / when / what /
+  which order had it locked). 800 grams is stored as 0.8 kg; mm for a kg item is refused. A BOM in use by an order in production asks
+  for confirmation and then makes a new revision; earlier revisions can't be changed or deleted, even directly in the database.
+- **Routing:** a routing locked by an order (at PO acceptance) now shows as **Locked** and can't be edited — before, the screen only knew
+  about locks made by hand, so an order-locked routing could still be edited. Saving after a lock makes the next version; the old one
+  stays in history as Locked. Routing versions can't be deleted. Vendors on outsourced stages must exist in Vendor management.
+- **Drawing register:** a new revision now needs its file; registering it, superseding the old revision and updating the product's
+  drawing number happen together.
+- **File uploads (all screens):** the API checks the file and gives the browser a short-lived signed upload link; the file goes straight
+  to the private bucket, only its path is kept. (Before, files passed through the API server.)
+- Database: migration 020 applied to Supabase (add / replace only). Details in `docs/database.md` → "Product data".
+
+**Tests:** database 39/39 PASS on live (`010_product_data_checks.sql`); API 182/182 (`products.test.ts` rewritten, 32 tests; 2 new
+signed-upload tests in `files.test.ts`); browser 191/191 across all 15 browser tests (`test_products.py` 22/22, zero console errors
+besides the 2 refusals it causes on purpose); typecheck clean. Security advisors: nothing new (the six new functions show the usual
+"callable by signed-in users" note; they check roles inside).
+
+**Scenario workbooks for this module**
+| Scenario | Covered by |
+| --- | --- |
+| TC-PROD-001 create product with drawing | API PM2, database P4, browser P4/P4b |
+| TC-PROD-002 product without drawing blocked | API PM4, database P2, browser P3a |
+| TC-PROD-003 upload large attachment | API FL4/FL5 (up to 20 MB accepted, larger refused); product documents in browser test_files |
+| TC-BOM-001 PPC creates BOM | API BM1/BM8 (PPC allowed, Production Manager refused), database B4/B14, browser P7/P18 |
+| TC-BOM-003 edit locked BOM | API BM6, database B7–B9 (needs confirmation → new revision; direct edit refused) |
+| TC-BOM-004 zero RM quantity | API BM5, database B1 |
+| SCN-028 BOM unit mismatch / conversion | API BM1/BM4, database B2/B4, browser P7 |
+| SCN-007 / TC-MFG-003 reuse historical routing | browser P12–P13 (new version starts from the previous stages); PO acceptance re-uses the active routing (10 Dec, 008 A5) |
+| SCN-008 modify historical routing → new version | API RT3/RT4, database R7/R8, browser P13 |
+| SCN-057 HSN 4–8 digits | API PM5 (product side) |
+| TC-BOM-002 planning without BOM blocked | **Not built** — see question 2 of 10 Dec (orders can still start without a BOM) |
+
+**Choices made on your behalf**
+1. **BR-BOM-001 is followed strictly:** Admin and PPC create / change BOMs. Production Manager has the Product data area but now sees BOMs
+   read-only. Routings and products stay open to anyone with Product data (or Sale Order) access, as before.
+2. A new product's drawing number defaults to the customer / Suru drawing number typed on the form, else the Product Code; revision
+   defaults to "01".
+3. Registering a drawing revision now needs the file (BR-PROD-005). Before, a revision could be registered without one.
+4. A routing locked by hand stays the product's current routing (so the next PO acceptance still uses it). This also avoids a database
+   error that would have happened when accepting a PO for a product whose only routing had been locked by hand.
+5. Routing versions and BOMs can't be deleted (history must stay, BR-BOM-012 / BR-RTG-008).
+6. Units the conversion table doesn't know are refused (the original ERP stored them as typed). Same table as PO acceptance uses.
+
+**Questions for you**
+1. Should Production Manager also be able to create / change BOMs? BR-BOM-001 says Admin / PPC only, so today they can't.
+2. There is no PPC person in the live database yet, so on live only Admin can edit BOMs until a PPC staff member is added.
+3. TC-BOM-002 / BR-BOM-006 (no production without a BOM) is still open from 10 Dec.
+
 ## 11 Dec 2026 — Admin masters (Suppliers, Organization Profile, Operation Master, Roles & Permissions, Staff)
 
 **Where it started:** these five screens were already built on 9 Dec (commit 3598dbb). Today was a second pass against the

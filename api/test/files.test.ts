@@ -30,20 +30,44 @@ describe('files', () => {
   });
 });
 
+describe('signed upload links (the file goes straight to the private bucket)', () => {
+  const link = (h: Record<string, string>, b: Record<string, unknown>) => request(app).post('/api/files/upload-url').set(h).send(b);
+  it('FL4 the API checks the file and returns a one-use upload link + the reference to keep', async () => {
+    const r = await link(admin, { kind: 'drawing', entity: 'DEMO-PRD-001', name: 'KS 101.pdf', size: 2048 });
+    expect(r.status).toBe(201);
+    expect(r.body.file).toMatchObject({ name: 'KS 101.pdf', type: 'application/pdf', size: 2048, uploadedBy: 'Demo Staff 1' });
+    expect(r.body.file.path).toMatch(/^drawing\/DEMO-PRD-001\/\d+-[0-9a-f]{8}-KS_101\.pdf$/);
+    expect(r.body.url).toContain('token=');
+    expect(fake.files.size).toBe(0);
+    expect(fake.putSigned(r.body.token, Buffer.from('%PDF'), 'application/pdf')).toBe(true);
+    expect(fake.putSigned(r.body.token, Buffer.from('%PDF'), 'application/pdf')).toBe(false); // one use only
+    expect((await request(app).get('/api/files/url').query({ path: r.body.file.path }).set(staff)).body.url).toContain('https://files.test/erp-files/drawing/');
+  });
+  it('FL5 refuses too large, unknown types, non-image photos and signed-out callers', async () => {
+    expect((await link(admin, { kind: 'drawing', entity: 'X', name: 'big.pdf', size: 21 * 1024 * 1024 })).body.error.message).toBe('The file is larger than 20 MB.');
+    expect((await link(admin, { kind: 'drawing', entity: 'X', name: 'virus.exe', size: 10 })).body.error).toMatchObject({ field: 'file' });
+    expect((await link(admin, { kind: 'qc-photo', entity: 'X', name: 'a.pdf', size: 10 })).body.error.message).toMatch(/Photos must/);
+    expect((await link(admin, { kind: 'drawing', entity: 'X', name: 'a.pdf', size: 0 })).body.error.message).toBe('The file is empty.');
+    expect((await request(app).post('/api/files/upload-url').send({ kind: 'drawing', entity: 'X', name: 'a.pdf', size: 10 })).status).toBe(401);
+  });
+});
+
 describe('drawing register', () => {
   it('DW1 register revisions: new revision supersedes the old, product drawing no. follows', async () => {
     const f = (await up(admin, 'kind=drawing&entity=DEMO-PRD-001&name=a.pdf')).body;
-    expect((await request(app).post('/api/drawings').set(admin).send({ item: 'NOPE', revision: 'A', drawingNo: 'KS-1' })).body.error.field).toBe('item');
+    expect((await request(app).post('/api/drawings').set(admin).send({ item: 'NOPE', revision: 'A', drawingNo: 'KS-1', file: f })).body.error.field).toBe('item');
+    expect((await request(app).post('/api/drawings').set(admin).send({ item: 'DEMO-PRD-001', revision: 'A', drawingNo: 'KS-101' })).body.error).toMatchObject({ field: 'file', message: 'Upload the drawing file (BR-PROD-005).' });
     expect((await request(app).post('/api/drawings').set(admin).send({ item: 'DEMO-PRD-001', revision: 'A', drawingNo: 'KS-101', file: f })).status).toBe(201);
-    expect((await request(app).post('/api/drawings').set(admin).send({ item: 'DEMO-PRD-001', revision: 'a', drawingNo: 'KS-101' })).body.error.code).toBe('duplicate');
-    expect((await request(app).post('/api/drawings').set(admin).send({ item: 'DEMO-PRD-001', revision: 'B', drawingNo: 'KS-101', notes: 'Chamfer changed' })).status).toBe(201);
+    expect((await request(app).post('/api/drawings').set(admin).send({ item: 'DEMO-PRD-001', revision: 'a', drawingNo: 'KS-101', file: f })).body.error).toMatchObject({ code: 'duplicate_revision', field: 'revision' });
+    expect((await request(app).post('/api/drawings').set(admin).send({ item: 'DEMO-PRD-001', revision: 'B', drawingNo: 'KS-101', notes: 'Chamfer changed', file: { ...f, name: 'b.pdf' } })).status).toBe(201);
     const list = (await request(app).get('/api/drawings?item=DEMO-PRD-001').set(admin)).body;
     expect(list.map((d: any) => [d.revision, d.current])).toEqual([['B', true], ['A', false]]);
     expect(list[1].file.name).toBe('a.pdf');
     expect((await request(app).get('/api/products').set(admin)).body.find((p: any) => p.code === 'DEMO-PRD-001').customerDrawingNo).toBe('KS-101');
   });
   it('DW2 production staff cannot register drawings', async () => {
-    expect((await request(app).post('/api/drawings').set(staff).send({ item: 'DEMO-PRD-001', revision: 'A', drawingNo: 'KS-1' })).status).toBe(403);
+    const f = (await up(admin, 'kind=drawing&entity=DEMO-PRD-001&name=a.pdf')).body;
+    expect((await request(app).post('/api/drawings').set(staff).send({ item: 'DEMO-PRD-001', revision: 'A', drawingNo: 'KS-1', file: f })).status).toBe(403);
   });
 });
 

@@ -85,7 +85,7 @@ export function makeFakeDb() {
     rm_orders: (s) => can(s, 'procurement') || can(s, 'inward') || can(s, 'prodqueue') || can(s, 'qc'),
     dispatches: (s) => ['admin', 'dispatch'].includes(s.role),
     tools: (s) => can(s, 'fgtools'),
-    products: (s) => can(s, 'productdata') || can(s, 'poinbox'), bom_entries: (s) => can(s, 'productdata') || can(s, 'poinbox'),
+    products: (s) => can(s, 'productdata') || can(s, 'poinbox'), bom_entries: (s) => ['admin', 'ppc'].includes(s.role),
     routings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     drawings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
     purchase_orders: (s) => can(s, 'poinbox'), po_items: (s) => can(s, 'poinbox'),
@@ -124,6 +124,7 @@ export function makeFakeDb() {
   const mv = (rm_stock_id: string, rm_lot_id: string | null, type: string, qty: number, order_id: string | null, reason: string) =>
     tables.rm_movements.push({ id: `RMV-${tables.rm_movements.length + 1}`, rm_stock_id, rm_lot_id: rm_lot_id ?? null, type, qty, unit: 'kg', order_id, rm_order_id: null, reason, moved_at: new Date(Date.now() + tables.rm_movements.length).toISOString() });
   const files = new Map<string, { body: Buffer; type?: string }>();
+  const uploads = new Map<string, string>(); // signed upload tokens → bucket/path (one use each)
   const factory = (token?: string): Db => {
     // Tokens are either the short test names below or a JWT whose `sub` is the staff ID (browser tests).
     let sub = '';
@@ -197,6 +198,133 @@ export function makeFakeDb() {
         const old = row.name;
         Object.assign(row, { name: nm, category: args.p_category, can_qc_after: args.p_can_qc_after, version: row.version + 1 });
         if (old !== nm) staff.forEach((s) => { if (s.stages.includes(old)) s.stages = s.stages.map((x: string) => (x === old ? nm : x)); });
+        return { data: null, error: null };
+      }
+      // Product data (migration 020): same refusals as the database functions.
+      if (['create_product', 'register_drawing', 'save_bom', 'save_routing_version', 'update_routing', 'lock_routing'].includes(name)) {
+        const ref = (c: string, m: string) => err(`${c}: ${m}`, 'P0001');
+        const pd = can(me, 'productdata') || can(me, 'poinbox');
+        const now = new Date(Date.now() + (tick++)).toISOString();
+        const isFile = (f: any) => f && typeof f === 'object' && String(f.path ?? '') !== '';
+        const id = (prefix: string) => { counters[prefix] = (counters[prefix] ?? 0) + 1; return `${prefix}-${String(counters[prefix]).padStart(prefix === 'PT' ? 4 : 3, '0')}`; };
+        const stagesOf = (st: any): Row[] | { error: any } => {
+          if (!Array.isArray(st) || !st.length) return { error: ref('INVALID', 'Add at least one stage.') };
+          const out: Row[] = [];
+          for (const x of st) {
+            const n = String(x.stageName ?? '').trim(); if (!n) return { error: ref('INVALID', 'Every stage needs a name.') };
+            const type = x.type || 'inhouse'; const v = type === 'outsourced' ? String(x.vendorId ?? '').trim() : '';
+            if (type === 'outsourced' && !v) return { error: ref('NO_VENDOR', `Please select a vendor for outsourced stage: ${n}.`) };
+            if (v && !tables.suppliers.some((y) => y.id === v)) return { error: ref('NO_VENDOR', `The vendor chosen for ${n} is not in Vendor management.`) };
+            out.push({ stageId: x.stageId ?? '', stageName: n, type, vendorId: v, estimatedDays: Number(x.estimatedDays ?? 1), hasQCAfter: !!x.hasQCAfter });
+          }
+          return out;
+        };
+        if (name === 'create_product') {
+          if (!pd) return ref('NOT_ALLOWED', 'You do not have permission to add products.');
+          const p = args.p as Row; const dr = (args.p_drawing ?? {}) as Row; const code = String(p.code ?? '').trim();
+          if (!code) return ref('INVALID', 'Product code is required.');
+          if (!String(p.name ?? '').trim()) return ref('INVALID', 'Product name is required.');
+          if (p.hsn && !/^[0-9]{4,8}$/.test(p.hsn)) return ref('INVALID', 'HSN code should be 4 to 8 digits, numbers only.');
+          const ex = tables.products.find((x) => x.code_norm === normCode(code));
+          if (ex) return ref('DUPLICATE_CODE', `Product code "${code}" already exists (${ex.part_no}).`);
+          if (!isFile(dr.file)) return ref('NO_DRAWING', 'Drawing upload is mandatory for new products (BR-PROD-004).');
+          const dt = dr.type || 'customer'; let cust = p.customerDrawingNo || null; let suru = p.suruDrawingNo || null;
+          const dno = String(dr.drawingNo ?? '').trim() || (dt === 'customer' ? cust : suru) || code;
+          if (dt === 'customer') cust = dno; else suru = dno;
+          const pid = id('PT');
+          tables.products.push(derive('products', { id: pid, part_no: code, name: p.name.trim(), material: p.material || null, type: p.type || 'single', uom: p.uom || 'Nos', weight: p.weight ?? null,
+            hsn: p.hsn || null, customer_drawing_no: cust, suru_drawing_no: suru, routing_id: null, status: 'active', aliases: p.aliases ?? [], dims: p.dims ?? {}, documents: p.documents ?? [],
+            history: [{ at: now, by: me.name, action: 'created' }], extra: {}, has_bom: false, has_drawing: true, version: 1 }));
+          tables.drawings.push({ id: id('DWG'), item: code, order_id: null, type: dt, revision: String(dr.revision ?? '').trim() || '01', customer_ref: dt === 'customer' ? dno : null, suru_ref: dt === 'suru' ? dno : null,
+            file_path: dr.file.path, extra: { status: 'current', notes: 'Uploaded with the new product', file: dr.file }, created_at: now, version: 1 });
+          return { data: pid, error: null };
+        }
+        if (name === 'register_drawing') {
+          if (!pd) return ref('NOT_ALLOWED', 'You do not have permission to register drawings.');
+          const p = args.p as Row; const prod = tables.products.find((x) => x.code_norm === normCode(p.item));
+          if (!prod) return ref('NO_PRODUCT', `Product ${String(p.item ?? '').trim() || '?'} is not in the product master.`);
+          const t = p.type || 'customer'; const no = String(p.drawingNo ?? '').trim(); const rev = String(p.revision ?? '').trim();
+          if (!no) return ref('NO_NUMBER', 'Enter the drawing number.');
+          if (!rev) return ref('NO_REVISION', 'Enter the revision (e.g. A, 01).');
+          if (!isFile(p.file)) return ref('NO_FILE', 'Upload the drawing file (BR-PROD-005).');
+          const same = tables.drawings.filter((d) => normCode(d.item) === prod.code_norm && (d.type ?? 'customer') === t);
+          if (same.some((d) => String(d.revision).toLowerCase() === rev.toLowerCase() && (t === 'customer' ? d.customer_ref : d.suru_ref) === no)) return ref('DUPLICATE_REVISION', `Revision ${rev} of ${no} is already registered.`);
+          const did = id('DWG');
+          same.filter((d) => d.extra?.status !== 'superseded').forEach((d) => { d.extra = { ...d.extra, status: 'superseded', supersededBy: did }; d.version += 1; });
+          tables.drawings.push({ id: did, item: prod.part_no, order_id: p.orderId || null, type: t, revision: rev, customer_ref: t === 'customer' ? no : null, suru_ref: t === 'suru' ? no : null,
+            file_path: p.file.path, extra: { status: 'current', notes: String(p.notes ?? '').trim(), file: p.file }, created_at: now, version: 1 });
+          Object.assign(prod, t === 'customer' ? { customer_drawing_no: no } : { suru_drawing_no: no }, { has_drawing: true, version: prod.version + 1 });
+          return { data: did, error: null };
+        }
+        if (name === 'save_bom') {
+          if (!['admin', 'ppc'].includes(me.role)) return ref('NOT_ALLOWED', 'Only Admin and PPC can create or change a BOM (BR-BOM-001).');
+          const prod = tables.products.find((x) => x.id === args.p_product_id); if (!prod) return ref('NOT_FOUND', 'Product not found.');
+          const p = args.p as Row; const type = p.partType || 'single'; const w = p.wastagePct == null || p.wastagePct === '' ? 0 : Number(p.wastagePct);
+          if (!String(p.description ?? '').trim()) return ref('NO_DESCRIPTION', 'Description is required.');
+          if (w < 0 || w > 100) return ref('BAD_WASTAGE', 'Wastage must be between 0 and 100%.');
+          if (p.route === 'outsourced' && !['suru', 'vendor'].includes(p.rmSupply)) return ref('NO_RM_SUPPLY', 'Select whether Suru or the vendor supplies the raw material.');
+          const conv: Record<string, [string, number]> = { kg: ['m', 1], g: ['m', 0.001], gm: ['m', 0.001], gram: ['m', 0.001], grams: ['m', 0.001], ton: ['m', 1000], m: ['l', 1], meter: ['l', 1], meters: ['l', 1], mm: ['l', 0.001], cm: ['l', 0.01], ft: ['l', 0.3048], feet: ['l', 0.3048], nos: ['c', 1], pcs: ['c', 1] };
+          const mats: Row[] = []; const comps: Row[] = [];
+          if (type === 'single') {
+            if (!(p.materials ?? []).length) return ref('NO_MATERIAL', 'Add at least one raw material to the BOM.');
+            for (const m of p.materials) {
+              const st = tables.rm_stock.find((x) => x.id === m.stockItemId); if (!st) return ref('NO_MATERIAL', `Raw material ${m.stockItemId} is not in RM stock.`);
+              const f = String(m.unit || st.uom).toLowerCase(), t = String(st.uom).toLowerCase();
+              let q: number | null = Number(m.qtyPerPiece);
+              if (f !== t) { const a = conv[f], b = conv[t]; q = a && b && a[0] === b[0] ? (q * a[1]) / b[1] : null; }
+              if (q === null) return ref('UNIT_MISMATCH', `${st.part_no} is stocked in ${st.uom}; "${m.unit}" can't be converted — they're different types of measurement. Enter the quantity in ${st.uom}.`);
+              mats.push({ stockItemId: st.id, partNo: st.part_no, type: st.grade || st.material || st.name, shape: st.shape ?? '', size: st.size ?? '', sizeUnit: st.size_unit ?? 'mm', qtyPerPiece: Math.round(q * 10000) / 10000, unit: st.uom, enteredQty: Number(m.qtyPerPiece), enteredUnit: m.unit });
+            }
+          } else {
+            if (!(p.components ?? []).length) return ref('NO_COMPONENT', 'Add at least one component for the assembly BOM.');
+            for (const c of p.components) {
+              if (normCode(c.partNo) === prod.code_norm) return ref('NO_COMPONENT', 'An assembly cannot list itself as a component.');
+              if (!tables.products.some((x) => x.code_norm === normCode(c.partNo))) return ref('NO_COMPONENT', `Component ${c.partNo} is not in the Product master. Add it as a product first.`);
+              comps.push({ partNo: String(c.partNo).trim(), qty: Number(c.qty) });
+            }
+          }
+          const cols = { name: String(p.name ?? '').trim() || prod.name, description: p.description.trim(), part_type: type, base_material: p.baseMaterial || null, wastage_pct: w, rate: p.rate ?? null,
+            route: p.route ? { mode: p.route } : [], vendor: p.route === 'outsourced' ? p.vendorId || null : null, rm_supply: p.route === 'outsourced' ? p.rmSupply : null,
+            dimensions: { text: p.dimensions ?? '', finished: p.finished ?? {} }, materials: mats, components: comps, consumables: p.consumables ?? [] };
+          const cur = tables.bom_entries.find((b) => b.code_norm === prod.code_norm);
+          if (!cur) {
+            const bid = id('BOM');
+            tables.bom_entries.push(derive('bom_entries', { id: bid, part_no: prod.part_no, ...cols, revision: 'REV.01', revision_history: [], extra: {}, version: 1 }));
+            prod.has_bom = true; prod.version += 1;
+            return { data: bid, error: null };
+          }
+          if (args.p_version == null) return ref('INVALID', 'version is required (the one you loaded).');
+          if (cur.extra?.lockedByOrder && !args.p_confirm_new_revision) return ref('BOM_LOCKED', `This BOM is locked — it is already in use by order ${cur.extra.lockedByOrder} in production (BR-BOM-009/010). Saving creates a new revision; orders already in production are not changed. Continue and create a new revision?`);
+          if (cur.version !== args.p_version) return err('stale_row', '40001');
+          const n = (parseInt(String(cur.revision ?? 'REV.01').replace(/\D/g, ''), 10) || 1) + 1;
+          const snap = { revision: cur.revision ?? 'REV.01', savedAt: now, savedBy: me.name, partType: cur.part_type, materials: cur.materials, components: cur.components, consumables: cur.consumables, wastagePct: cur.wastage_pct, rate: cur.rate, route: cur.route, lockedByOrder: cur.extra?.lockedByOrder ?? null };
+          Object.assign(cur, cols, { revision: `REV.${String(n).padStart(2, '0')}`, revision_history: [...(cur.revision_history ?? []), snap], extra: { ...(cur.extra ?? {}), lockedByOrder: null, lockedAt: null }, version: cur.version + 1 });
+          derive('bom_entries', cur);
+          return { data: cur.id, error: null };
+        }
+        if (!pd) return ref('NOT_ALLOWED', 'You do not have permission to change routings.');
+        if (name === 'save_routing_version') {
+          const prod = tables.products.find((x) => x.id === args.p_product_id); if (!prod) return ref('NOT_FOUND', 'Product not found.');
+          const st = stagesOf(args.p_stages); if ('error' in st) return st.error;
+          const all = tables.routings.filter((r) => r.code_norm === prod.code_norm);
+          all.filter((r) => r.status === 'active').forEach((r) => { r.status = r.locked_at ? 'locked' : 'superseded'; r.version += 1; });
+          const rid = id('RTG');
+          tables.routings.push(derive('routings', { id: rid, product_code: prod.part_no, product_name: prod.name, route_version: all.reduce((m, r) => Math.max(m, r.route_version), 0) + 1, status: 'active', stages: st, notes: String(args.p_notes ?? '').trim() || null, locked_at: null, locked_by: null, extra: {}, version: 1 }));
+          prod.routing_id = rid; prod.version += 1;
+          return { data: rid, error: null };
+        }
+        const r = tables.routings.find((x) => x.id === args.p_id); if (!r) return ref('NOT_FOUND', 'Routing not found.');
+        if (name === 'update_routing') {
+          if (r.locked_at || r.status === 'locked') return ref('LOCKED', 'This routing is locked and cannot be edited — create a new version instead.');
+          if (r.status !== 'active') return ref('LOCKED', 'This routing version has been superseded — edit the active version.');
+          const st = stagesOf(args.p_stages); if ('error' in st) return st.error;
+          if (r.version !== args.p_version) return err('stale_row', '40001');
+          Object.assign(r, { stages: st, notes: String(args.p_notes ?? '').trim() || null, version: r.version + 1 });
+          return { data: null, error: null };
+        }
+        if (r.status !== 'active' || r.locked_at) return ref('LOCKED', 'Only the active, unlocked routing can be locked.');
+        if (r.version !== args.p_version) return err('stale_row', '40001');
+        Object.assign(r, { locked_at: now, locked_by: me.name, version: r.version + 1 });
         return { data: null, error: null };
       }
       // Sale Order business functions (the real rules live in the database; these mirror the refusals the API passes on).
@@ -619,9 +747,20 @@ export function makeFakeDb() {
         if (files.has(`${bucket}/${path}`)) return err('The resource already exists', '409');
         files.set(`${bucket}/${path}`, { body, type: o.contentType }); return { data: { path }, error: null };
       },
+      createSignedUploadUrl: async (path: string) => {
+        if (!me) return err('JWT expired', 'PGRST301');
+        if (files.has(`${bucket}/${path}`)) return err('The resource already exists', '409');
+        const token = `up-${uploads.size + 1}`; uploads.set(token, `${bucket}/${path}`);
+        return { data: { signedUrl: `${process.env.FAKE_STORAGE_URL ?? 'http://localhost:8787'}/_fake-storage/upload?token=${token}`, token, path }, error: null };
+      },
       createSignedUrl: async (path: string, secs: number) => (!me ? err('JWT expired', 'PGRST301') : files.has(`${bucket}/${path}`) ? { data: { signedUrl: `https://files.test/${bucket}/${path}?exp=${secs}` }, error: null } : err('Object not found', '404')),
     }) };
     return { rpc, from, storage } as unknown as Db;
   };
-  return { factory, tables, pins, ALL_AREAS, files };
+  /** What the storage server does with a signed upload link: stores the file once per token. */
+  const putSigned = (token: string, body: Buffer, type?: string) => {
+    const key = uploads.get(token); if (!key) return false;
+    uploads.delete(token); files.set(key, { body, type }); return true;
+  };
+  return { factory, tables, pins, ALL_AREAS, files, putSigned };
 }

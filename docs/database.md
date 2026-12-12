@@ -303,3 +303,27 @@ Both are pure add / replace (no `DROP`, no data removed) and were applied to Sup
 | `suppliers` add rule | Admin only | BR-PROC-004 / TC-PROC-003. Edits stay Admin + Purchase; bank details stay readable by Admin + Purchase only. |
 
 Checks: `supabase/tests/009_admin_masters_checks.sql`, 22 checks, all PASS on live 11 Dec 2026.
+
+## Product data (migration 020 — 12 Dec 2026)
+
+Pure add / replace (no `DROP`, no data removed); applied to Supabase on 12 Dec. Each save on the Product master, BOM, Routing and
+Drawing register screens is now one database step.
+
+| Function / rule | Who | What it does |
+| --- | --- | --- |
+| `create_product(data, drawing)` | Product data or Sale Order areas | New product **and** its first drawing in the Drawing register, together. A new product without an uploaded drawing is refused (`NO_DRAWING`, BR-PROD-004/005). Product Code unique by its key in any spelling, incl. leading zeros (`DUPLICATE_CODE`, BR-PROD-001 / BR-CODE-001). Name required, HSN 4–8 digits (BR-PROD-010), weight ≥ 0. Drawing number defaults to the product's customer / Suru drawing number, else the Product Code; revision defaults to `01`. |
+| `register_drawing(data)` | same | New drawing revision: the current one of the same type (customer / Suru) is marked superseded, the product shows the new number. Refuses unknown product (`NO_PRODUCT`), missing number / revision / file (`NO_NUMBER`, `NO_REVISION`, `NO_FILE`), a revision already registered (`DUPLICATE_REVISION`). |
+| `save_bom(product, version, data, confirm)` | **Admin and PPC only** (BR-BOM-001) | First save = `REV.01`; later saves = next revision with the previous one kept in `revision_history` (who, when, materials, wastage, the order that had it locked). Quantities are converted to the RM item's stock unit (800 grams → 0.8 kg); units that can't convert are refused (`UNIT_MISMATCH`). Single part needs RM lines (`NO_MATERIAL`), qty > 0; assembly needs components that exist in the Product master, are not itself, whole numbers (`NO_COMPONENT`). Wastage 0–100 % (`BAD_WASTAGE`). Outsourced route needs who supplies RM (`NO_RM_SUPPLY`). A BOM locked by an order in production (`extra.lockedByOrder`, set by `start_production`) needs `confirm = true` (`BOM_LOCKED`, BR-BOM-009/010). Sets `products.has_bom`. |
+| `save_routing_version(product, stages, notes)` | Product data or Sale Order areas | New version, numbered per Product Code. The version it replaces becomes `locked` if it had been locked (by hand or by an order), otherwise `superseded` (BR-RTG-002/008). Links the product to the new version. Stages: at least one, a name each, outsourced needs a vendor that exists (`NO_VENDOR`). |
+| `update_routing(id, version, stages, notes)` | same | Edits the current version only while it is unlocked (`LOCKED`, BR-RTG-007). |
+| `lock_routing(id, version)` | same | Locks the current version. It stays the product's current routing (status `active`, `locked_at` set), exactly like the lock that PO acceptance puts on it (BR-RTG-006), so the next acceptance still finds it. |
+| Guard on `routings` | everyone, incl. direct table writes | A locked or old version cannot be edited, unlocked or made active again; routing versions cannot be deleted (BR-RTG-008); a clashing version number is moved to the next free one. |
+| Guard on `bom_entries` | everyone | Changing materials / components / wastage / type needs a new revision (`REVISION_REQUIRED`, BR-BOM-011); revision history can't shrink and BOMs can't be deleted (BR-BOM-012). |
+| `bom_entries` security rules | Admin and PPC (`_bom_editor()`) | Was "Product data or Sale Order areas". Everyone signed in can still read BOMs. |
+
+"Locked" for a routing means `locked_at` is set; the API shows such a version with status `locked`.
+
+Files: the API now hands the browser a short-lived **signed upload link** (`POST /api/files/upload-url`); the file goes straight
+to the private `erp-files` bucket and rows keep only the path. Downloads stay as 10-minute signed links.
+
+Checks: `supabase/tests/010_product_data_checks.sql`, 39 checks, all PASS on live 12 Dec 2026.

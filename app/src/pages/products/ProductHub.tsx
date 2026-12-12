@@ -24,6 +24,8 @@ export function ProductHub({ productId, initialTab, onClose, onCreated }: { prod
   const customers = useQuery({ queryKey: ['customers'], queryFn: () => api<Customer[]>('/customers') });
   const [f, setF] = useState<Form>(EMPTY);
   const [dwg, setDwg] = useState<Partial<Drawing> | null>(null);
+  // BR-PROD-004/005: a new product is saved together with its drawing (it goes into the Drawing register too).
+  const [first, setFirst] = useState<{ type: 'customer' | 'suru'; drawingNo: string; revision: string; file: FileRef | null }>({ type: 'customer', drawingNo: '', revision: '', file: null });
   const [err, setErr] = useState<{ msg: string; field?: string } | null>(null);
   const p = detail.data?.product;
   useEffect(() => { if (p) setF(toForm(p)); }, [p]);
@@ -32,7 +34,7 @@ export function ProductHub({ productId, initialTab, onClose, onCreated }: { prod
   const save = useMutation({
     mutationFn: () => {
       const body = { ...f, weight: f.weight.trim() === '' ? null : f.weight };
-      return p ? api<Product>(`/products/${p.id}`, { method: 'PUT', body: { ...body, version: p.version } }) : api<Product>('/products', { method: 'POST', body });
+      return p ? api<Product>(`/products/${p.id}`, { method: 'PUT', body: { ...body, version: p.version } }) : api<Product>('/products', { method: 'POST', body: { ...body, drawing: first } });
     },
     onSuccess: (saved) => {
       void qc.invalidateQueries({ queryKey: ['products'] }); void qc.invalidateQueries({ queryKey: ['product', saved.id] });
@@ -44,6 +46,7 @@ export function ProductHub({ productId, initialTab, onClose, onCreated }: { prod
     setErr(null);
     if (!f.code.trim()) return setErr({ msg: 'Product code is required.', field: 'code' });
     if (!f.name.trim()) return setErr({ msg: 'Product name is required.', field: 'name' });
+    if (!p && !first.file) return setErr({ msg: 'Drawing upload is mandatory for new products (BR-PROD-004).', field: 'drawing' });
     save.mutate();
   };
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
@@ -99,6 +102,21 @@ export function ProductHub({ productId, initialTab, onClose, onCreated }: { prod
               <div className={fg('hsn')}><label>HSN code</label><input aria-label="HSN code" maxLength={8} placeholder="e.g. 84139120" value={f.hsn} onChange={set('hsn')} /><div style={{ fontSize: 10, color: '#888', marginTop: 3 }}>GST tax classification — appears on purchase orders and dispatch documents</div></div>
               <div className="fg" />
             </div>
+            {!p && (
+              <>
+                <div className="divr" />
+                <div style={sectionHead}>Drawing <span className="req">*</span> <span style={{ fontWeight: 400, textTransform: 'none', letterSpacing: 0, fontSize: 10 }}>(mandatory for a new product — it is added to the Drawing register)</span></div>
+                <div className={fg('drawing')}>
+                  <div className="fr3">
+                    <div className="fg"><label>Drawing type</label><select aria-label="New drawing type" value={first.type} onChange={(e) => setFirst({ ...first, type: e.target.value as 'customer' | 'suru' })}><option value="customer">Customer drawing</option><option value="suru">Suru internal</option></select></div>
+                    <div className="fg"><label>Drawing no.</label><input aria-label="New drawing no" placeholder="Blank = the Product code" value={first.drawingNo} onChange={(e) => setFirst({ ...first, drawingNo: e.target.value })} /></div>
+                    <div className="fg"><label>Revision</label><input aria-label="New drawing revision" placeholder="A, 01… (01 if blank)" value={first.revision} onChange={(e) => setFirst({ ...first, revision: e.target.value })} /></div>
+                  </div>
+                  {first.file ? <FileList files={[first.file]} onRemove={() => setFirst({ ...first, file: null })} />
+                    : <FileDrop kind="drawing" entity={f.code || 'new-product'} multiple={false} accept=".pdf,.png,.jpg,.jpeg,.dwg,.dxf,.step,.stp,.igs,.iges" label="Upload the drawing (PDF, image or CAD)" onUploaded={(file) => setFirst((cur) => ({ ...cur, file }))} />}
+                </div>
+              </>
+            )}
             <div className="divr" />
             <div style={sectionHead}>Dimensions &amp; weight</div>
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: '.8rem' }}>

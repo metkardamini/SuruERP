@@ -25,12 +25,6 @@ const needVersion = (b: unknown) => {
 };
 const noRows = (what: string) => new ApiError(403, 'forbidden', `You do not have permission to change ${what}.`);
 const one = <T>(r: { data: unknown }) => ((r.data as T[] | null) ?? [])[0];
-async function nextId(db: Db, prefix: string) {
-  const r = await db.rpc('next_id', { p_prefix: prefix });
-  if (r.error) throw fromDb(r.error, 'record');
-  return r.data as string;
-}
-const today = () => new Date().toISOString();
 
 // ── Shapes ──────────────────────────────────────────────────────────────────────────────────────
 type ProductRow = {
@@ -71,32 +65,57 @@ type RoutingRow = {
   notes: string | null; locked_at: string | null; locked_by: string | null; created_at?: string; version: number;
 };
 const toRouting = (r: RoutingRow) => ({
-  id: r.id, code: r.product_code, routeVersion: r.route_version, status: r.status, stages: r.stages ?? [], notes: r.notes ?? '',
+  id: r.id, code: r.product_code, routeVersion: r.route_version, status: (r.status === 'active' && r.locked_at ? 'locked' : r.status) as 'active' | 'locked' | 'superseded', stages: r.stages ?? [], notes: r.notes ?? '',
   lockedAt: r.locked_at, lockedBy: r.locked_by, createdAt: r.created_at ?? null, version: r.version,
   totalDays: (r.stages ?? []).reduce((s, x) => s + (Number(x.estimatedDays) || 0), 0),
 });
 
+// Business refusals from the database functions (migration 020): HTTP status and the form field to highlight.
+const REFUSAL: Record<string, [number, string?]> = {
+  duplicate_code: [409, 'code'], no_drawing: [400, 'drawing'], no_description: [400, 'description'], bad_wastage: [400, 'wastagePct'],
+  no_material: [400, 'materials'], unit_mismatch: [400, 'materials'], no_component: [400, 'components'], no_rm_supply: [400, 'rmSupply'],
+  no_vendor: [400, 'stages'], bom_locked: [409], locked: [409], revision_required: [409],
+};
+const INVALID_FIELD: [RegExp, string][] = [[/^Product code/, 'code'], [/^Product name/, 'name'], [/^HSN/, 'hsn'], [/number of zero/, 'weight'], [/stage/i, 'stages']];
+/** A database refusal as an API error with the field to highlight. */
+export function refusal(e: { code?: string; message?: string }, what: string) {
+  const a = fromDb(e, what);
+  const m = REFUSAL[a.code];
+  if (m) { a.status = m[0]; if (m[1]) Object.assign(a, { field: m[1] }); }
+  if (a.code === 'invalid') { const f = INVALID_FIELD.find(([re]) => re.test(a.message)); if (f) Object.assign(a, { field: f[1] }); }
+  return a;
+}
+async function call(db: Db, fn: string, args: Record<string, unknown>, what: string) {
+  const r = await db.rpc(fn, args);
+  if (r.error) throw refusal(r.error, what);
+  return r.data as string;
+}
+
 // ── Product register ────────────────────────────────────────────────────────────────────────────
 export const productRoutes = Router();
 
+const DrawingInput = z.object({ type: z.enum(['customer', 'suru']).optional().default('customer'), drawingNo: blank, revision: blank, file: FileRef.nullable().optional().default(null) });
 const ProductInput = z.object({
   code: z.string().trim().min(1, 'Product code is required.'),
   name: z.string().trim().min(1, 'Product name is required.'),
   material: blank, type: z.enum(['single', 'assembly']).optional().default('single'), uom: z.string().trim().optional().default('Nos'),
-  hsn: z.string().trim().optional().default('').refine((v) => !v || /^[0-9]{4,8}$/.test(v), 'HSN code must be 4 to 8 digits.'),
+  hsn: z.string().trim().optional().default('').refine((v) => !v || /^[0-9]{4,8}$/.test(v), 'HSN code should be 4 to 8 digits, numbers only.'),
   weight: num, customerDrawingNo: blank, suruDrawingNo: blank,
   dims: z.object({ od: blank, id: blank, length: blank, width: blank, notes: blank }).optional().default({ od: '', id: '', length: '', width: '', notes: '' }),
   aliases: z.array(z.object({ customerId: blank, aliasName: blank, custDrawingNo: blank })).optional().default([]),
   documents: z.array(FileRef).max(30, 'At most 30 documents per product.').optional().default([]),
+  drawing: DrawingInput.optional(),
 });
 type ProductIn = z.infer<typeof ProductInput>;
-const productCols = (p: ProductIn) => ({
-  name: p.name, material: p.material || null, type: p.type, uom: p.uom || 'Nos', hsn: p.hsn || null, weight: p.weight,
-  customer_drawing_no: p.customerDrawingNo || null, suru_drawing_no: p.suruDrawingNo || null, dims: p.dims,
-  has_drawing: !!(p.customerDrawingNo || p.suruDrawingNo),
-  aliases: p.aliases.filter((a) => a.customerId || a.aliasName || a.custDrawingNo),
-  documents: p.documents,
-});
+const productCols = (p: ProductIn) => {
+  const cols = {
+    name: p.name, material: p.material || null, type: p.type, uom: p.uom || 'Nos', hsn: p.hsn || null, weight: p.weight,
+    customer_drawing_no: p.customerDrawingNo || null, suru_drawing_no: p.suruDrawingNo || null, dims: p.dims,
+    aliases: p.aliases.filter((a) => a.customerId || a.aliasName || a.custDrawingNo),
+    documents: p.documents,
+  };
+  return { ...cols, has_drawing: !!(cols.customer_drawing_no || cols.suru_drawing_no) };
+};
 
 async function flagsByCode(db: Db) {
   const [b, r] = await Promise.all([db.from('bom_entries').select('code_norm'), db.from('routings').select('code_norm,status')]);
@@ -105,6 +124,13 @@ async function flagsByCode(db: Db) {
   const boms = new Set((b.data as { code_norm: string }[]).map((x) => x.code_norm));
   const rtgs = new Set((r.data as { code_norm: string; status: string }[]).filter((x) => x.status !== 'superseded').map((x) => x.code_norm));
   return (code: string) => ({ hasBom: boms.has(code), hasRouting: rtgs.has(code) });
+}
+async function productById(db: Db, id: string) {
+  const r = await db.from('products').select('*').eq('id', id);
+  if (r.error) throw fromDb(r.error, 'product');
+  const p = one<ProductRow>(r);
+  if (!p) throw new ApiError(404, 'not_found', 'Product not found.');
+  return p;
 }
 
 productRoutes.get('/', async (req, res, next) => {
@@ -117,21 +143,13 @@ productRoutes.get('/', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// New product: the product and its first drawing are saved together (BR-PROD-004: a new product needs its drawing).
 productRoutes.post('/', async (req, res, next) => {
   try {
-    const { db, staff } = ctx(req);
-    const p = parse(ProductInput, req.body);
-    const exists = await db.from('products').select('id,part_no').eq('code_norm', normCode(p.code));
-    if (exists.error) throw fromDb(exists.error, 'product');
-    const dup = one<{ id: string; part_no: string }>(exists);
-    if (dup) throw Object.assign(new ApiError(409, 'duplicate', `Product code ${p.code} already exists (${dup.part_no}). Product Code is the unique identity — edit that product instead.`), { field: 'code' });
-    const id = await nextId(db, 'PT');
-    const r = await db.from('products').insert({
-      id, part_no: p.code.trim(), status: 'active', ...productCols(p),
-      history: [{ at: today(), by: staff.name, action: 'created' }],
-    }).select('*');
-    if (r.error) throw fromDb(r.error, 'product');
-    res.status(201).json(toProduct(one<ProductRow>(r), { hasBom: false, hasRouting: false }));
+    const { db } = ctx(req);
+    const { drawing, ...p } = parse(ProductInput, req.body);
+    const id = await call(db, 'create_product', { p: { ...p, aliases: p.aliases.filter((a) => a.customerId || a.aliasName || a.custDrawingNo) }, p_drawing: drawing ?? {} }, 'product');
+    res.status(201).json(toProduct(await productById(db, id), { hasBom: false, hasRouting: false }));
   } catch (e) { next(e); }
 });
 
@@ -140,10 +158,10 @@ productRoutes.put('/:id', async (req, res, next) => {
     const { db } = ctx(req);
     const p = parse(ProductInput, req.body);
     const version = needVersion(req.body);
-    const cur = one<ProductRow>(await db.from('products').select('*').eq('id', req.params.id));
-    if (!cur) throw new ApiError(404, 'not_found', 'Product not found.');
+    const cur = await productById(db, req.params.id);
     if (normCode(p.code) !== cur.code_norm) throw Object.assign(new ApiError(400, 'invalid', 'The Product code cannot be changed once saved — it links orders, BOM and routing.'), { field: 'code' });
-    const r = await db.from('products').update({ ...productCols(p), version }).eq('id', req.params.id).select('*');
+    const cols = productCols(p);
+    const r = await db.from('products').update({ ...cols, has_drawing: cols.has_drawing || undefined, version }).eq('id', req.params.id).select('*');
     if (r.error) throw fromDb(r.error, 'product');
     if (!r.data?.length) throw noRows('products');
     const flags = await flagsByCode(db);
@@ -155,8 +173,7 @@ productRoutes.put('/:id', async (req, res, next) => {
 productRoutes.get('/:id', async (req, res, next) => {
   try {
     const { db } = ctx(req);
-    const p = one<ProductRow>(await db.from('products').select('*').eq('id', req.params.id));
-    if (!p) throw new ApiError(404, 'not_found', 'Product not found.');
+    const p = await productById(db, req.params.id);
     const [b, r, rm, fg] = await Promise.all([
       db.from('bom_entries').select('*').eq('code_norm', p.code_norm),
       db.from('routings').select('*').eq('code_norm', p.code_norm),
@@ -177,89 +194,29 @@ productRoutes.get('/:id', async (req, res, next) => {
 });
 
 // ── Bill of Material ────────────────────────────────────────────────────────────────────────────
-const UNIT_GROUPS: Record<string, [string, number]> = {
-  kg: ['mass', 1], g: ['mass', 0.001], grams: ['mass', 0.001], gm: ['mass', 0.001],
-  m: ['len', 1], meters: ['len', 1], mm: ['len', 0.001], cm: ['len', 0.01], feet: ['len', 0.3048], ft: ['len', 0.3048], inch: ['len', 0.0254],
-  nos: ['count', 1], pcs: ['count', 1],
-};
-/** Converts a per-piece quantity into the stock item's own unit; null when the units cannot be compared. */
-export function convertUnit(qty: number, from: string, to: string): number | null {
-  const f = UNIT_GROUPS[from.trim().toLowerCase()], t = UNIT_GROUPS[to.trim().toLowerCase()];
-  if (from.trim().toLowerCase() === to.trim().toLowerCase()) return qty;
-  if (!f || !t || f[0] !== t[0]) return null;
-  return Math.round(((qty * f[1]) / t[1]) * 10000) / 10000;
-}
-
+// Everything per ONE piece. The database converts quantities into the stock item's unit, keeps the old revision
+// in history, and refuses a BOM in use by an order unless the new revision is confirmed (BR-BOM-001..012).
 const BomInput = z.object({
   name: blank, description: z.string().trim().min(1, 'Description is required.'),
   partType: z.enum(['single', 'assembly']).optional().default('single'), baseMaterial: blank, dimensions: blank,
   rate: num, wastagePct: num.refine((v) => v === null || v <= 100, 'Wastage must be between 0 and 100%.'),
   route: z.enum(['', 'inhouse', 'outsourced']).optional().default(''), vendorId: blank, rmSupply: z.enum(['', 'suru', 'vendor']).optional().default(''),
   finished: z.object({ weight: blank, weightUnit: blank, length: blank, lengthUnit: blank, width: blank, widthUnit: blank }).partial().optional().default({}),
-  materials: z.array(z.object({ stockItemId: z.string().min(1), qtyPerPiece: z.coerce.number().positive('Quantity per piece must be more than 0.'), unit: z.string().trim().min(1) })).optional().default([]),
-  components: z.array(z.object({ partNo: z.string().trim().min(1), qty: z.coerce.number().int().positive('Component quantity must be a whole number above 0.') })).optional().default([]),
-  consumables: z.array(z.object({ name: z.string().trim().min(1), qty: z.coerce.number().positive(), unit: z.string().trim().min(1) })).optional().default([]),
+  materials: z.array(z.object({ stockItemId: z.string().min(1, 'Select an RM stock item first.'), qtyPerPiece: z.coerce.number().positive('Qty per piece must be greater than 0.'), unit: z.string().trim().min(1) })).optional().default([]),
+  components: z.array(z.object({ partNo: z.string().trim().min(1, 'Enter a component part number and a valid quantity.'), qty: z.coerce.number().int('Component quantity must be a whole number above 0.').positive('Component quantity must be a whole number above 0.') })).optional().default([]),
+  consumables: z.array(z.object({ name: z.string().trim().min(1, 'Enter the consumable name and quantity.'), qty: z.coerce.number().positive('Enter the consumable name and quantity.'), unit: z.string().trim().min(1) })).optional().default([]),
   confirmNewRevision: z.boolean().optional().default(false),
 });
 
 productRoutes.put('/:id/bom', async (req, res, next) => {
   try {
-    const { db, staff } = ctx(req);
-    const b = parse(BomInput, req.body);
-    const p = one<ProductRow>(await db.from('products').select('*').eq('id', req.params.id));
-    if (!p) throw new ApiError(404, 'not_found', 'Product not found.');
-    if (b.partType === 'single' && !b.materials.length) throw new ApiError(400, 'invalid', 'Add at least one raw material to the BOM.');
-    if (b.partType === 'assembly' && !b.components.length) throw new ApiError(400, 'invalid', 'Add at least one component for the assembly BOM.');
-    if (b.route === 'outsourced' && !b.rmSupply) throw Object.assign(new ApiError(400, 'invalid', 'Select whether Suru or the vendor supplies the raw material.'), { field: 'rmSupply' });
-    if (b.components.some((c) => normCode(c.partNo) === p.code_norm)) throw new ApiError(400, 'invalid', 'An assembly cannot list itself as a component.');
-
-    // Raw materials: each must be an RM stock item; the quantity is stored in that item's own unit.
-    const stock = b.materials.length ? await db.from('rm_stock').select('id,part_no,name,material,grade,uom') : { data: [], error: null };
-    if (stock.error) throw fromDb(stock.error, 'raw material');
-    const byId = new Map(((stock.data as { id: string; part_no: string; name: string | null; material: string | null; grade: string | null; uom: string | null }[]) ?? []).map((s) => [s.id, s]));
-    const materials: Material[] = b.materials.map((m) => {
-      const s = byId.get(m.stockItemId);
-      if (!s) throw new ApiError(400, 'invalid', `Raw material ${m.stockItemId} is not in RM stock.`);
-      const q = s.uom ? convertUnit(m.qtyPerPiece, m.unit, s.uom) : m.qtyPerPiece;
-      if (q === null) throw new ApiError(400, 'unit_mismatch', `${s.part_no} is stocked in ${s.uom}; "${m.unit}" cannot be converted. Enter the quantity in ${s.uom}.`);
-      return { stockItemId: s.id, partNo: s.part_no, type: s.grade || s.material || s.name || s.part_no, qtyPerPiece: q, unit: s.uom || m.unit };
-    });
-    if (b.components.length) {
-      const prods = await db.from('products').select('code_norm');
-      if (prods.error) throw fromDb(prods.error, 'product');
-      const known = new Set((prods.data as { code_norm: string }[]).map((x) => x.code_norm));
-      const missing = b.components.find((c) => !known.has(normCode(c.partNo)));
-      if (missing) throw new ApiError(400, 'invalid', `Component ${missing.partNo} is not in the Product master. Add it as a product first.`);
-    }
-
-    const cols = {
-      name: b.name || p.name, description: b.description, part_type: b.partType, base_material: b.baseMaterial || null,
-      wastage_pct: b.wastagePct ?? 0, rate: b.rate, route: b.route ? { mode: b.route } : [],
-      vendor: b.route === 'outsourced' ? b.vendorId || null : null, rm_supply: b.route === 'outsourced' ? b.rmSupply : null,
-      dimensions: { text: b.dimensions, finished: b.finished }, materials: b.partType === 'single' ? materials : [],
-      components: b.partType === 'assembly' ? b.components : [], consumables: b.consumables,
-    };
-    const cur = (((await db.from('bom_entries').select('*').eq('code_norm', p.code_norm)).data as BomRow[]) ?? [])[0];
-    if (!cur) {
-      const id = await nextId(db, 'BOM');
-      const r = await db.from('bom_entries').insert({ id, part_no: p.part_no, revision: 'REV.01', revision_history: [], ...cols }).select('*');
-      if (r.error) throw fromDb(r.error, 'BOM');
-      await db.from('products').update({ has_bom: true }).eq('id', p.id);
-      return res.status(201).json(toBom(one<BomRow>(r)));
-    }
-    const version = needVersion(req.body);
-    if (cur.extra?.lockedByOrder && !b.confirmNewRevision) {
-      throw new ApiError(409, 'bom_locked', `This BOM is in use by order ${cur.extra.lockedByOrder} in production. Saving creates a new revision; orders already in production are not changed. Confirm to continue.`);
-    }
-    const n = parseInt(String(cur.revision ?? 'REV.01').replace(/\D/g, ''), 10) || 1;
-    const snapshot = { revision: cur.revision ?? 'REV.01', savedAt: today(), savedBy: staff.name, materials: cur.materials, components: cur.components, consumables: cur.consumables, wastagePct: cur.wastage_pct, route: routeOf(cur.route) };
-    const r = await db.from('bom_entries').update({
-      ...cols, revision: `REV.${String(n + 1).padStart(2, '0')}`, revision_history: [...(cur.revision_history ?? []), snapshot],
-      extra: { ...(cur.extra ?? {}), lockedByOrder: null, lockedAt: null }, version,
-    }).eq('id', cur.id).select('*');
-    if (r.error) throw fromDb(r.error, 'BOM');
-    if (!r.data?.length) throw noRows('BOMs');
-    res.json(toBom(one<BomRow>(r)));
+    const { db } = ctx(req);
+    const { confirmNewRevision, ...p } = parse(BomInput, req.body);
+    const v = Number((req.body as { version?: unknown })?.version);
+    const prod = await productById(db, req.params.id);
+    const had = ((await db.from('bom_entries').select('id').eq('code_norm', prod.code_norm)).data ?? []).length > 0;
+    const id = await call(db, 'save_bom', { p_product_id: prod.id, p_version: Number.isInteger(v) ? v : null, p, p_confirm_new_revision: confirmNewRevision }, 'BOM');
+    res.status(had ? 200 : 201).json(toBom(one<BomRow>(await db.from('bom_entries').select('*').eq('id', id))));
   } catch (e) { next(e); }
 });
 
@@ -282,6 +239,8 @@ productRoutes.get('/-/where-used', async (req, res, next) => {
 });
 
 // ── Routing ─────────────────────────────────────────────────────────────────────────────────────
+// The current version can be edited until it is locked (by hand, or by an order: BR-RTG-006/007); after that a save
+// makes the next version and the old one stays as history (BR-RTG-002/008).
 const RoutingInput = z.object({
   stages: z.array(z.object({
     stageId: blank, stageName: z.string().trim().min(1, 'Every stage needs a name.'), type: z.enum(['inhouse', 'outsourced']).optional().default('inhouse'),
@@ -289,34 +248,27 @@ const RoutingInput = z.object({
   })).min(1, 'Add at least one stage.'),
   notes: blank,
 });
-function checkStages(stages: z.infer<typeof RoutingInput>['stages']) {
-  const noVendor = stages.find((s) => s.type === 'outsourced' && !s.vendorId);
-  if (noVendor) throw new ApiError(400, 'invalid', `Please select a vendor for outsourced stage: ${noVendor.stageName}.`);
-  return stages.map((s) => ({ ...s, vendorId: s.type === 'outsourced' ? s.vendorId : '' }));
+const parseStages = (body: unknown) => {
+  const r = parse(RoutingInput, body);
+  const nv = r.stages.find((s) => s.type === 'outsourced' && !s.vendorId);
+  if (nv) throw Object.assign(new ApiError(400, 'no_vendor', `Please select a vendor for outsourced stage: ${nv.stageName}.`), { field: 'stages' });
+  return r;
+};
+async function routingById(db: Db, id: string) {
+  const r = await db.from('routings').select('*').eq('id', id);
+  if (r.error) throw fromDb(r.error, 'routing');
+  const row = one<RoutingRow>(r);
+  if (!row) throw new ApiError(404, 'not_found', 'Routing not found.');
+  return toRouting(row);
 }
 
-// Save a new routing version for the product; the previous active one becomes "superseded".
+// Save a new routing version for the product; the previous active one is superseded (or kept as locked history).
 productRoutes.post('/:id/routings', async (req, res, next) => {
   try {
     const { db } = ctx(req);
-    const body = parse(RoutingInput, req.body);
-    const stages = checkStages(body.stages);
-    const p = one<ProductRow>(await db.from('products').select('*').eq('id', req.params.id));
-    if (!p) throw new ApiError(404, 'not_found', 'Product not found.');
-    const all = await db.from('routings').select('*').eq('code_norm', p.code_norm);
-    if (all.error) throw fromDb(all.error, 'routing');
-    const rows = all.data as RoutingRow[];
-    for (const a of rows.filter((x) => x.status === 'active')) {
-      const u = await db.from('routings').update({ status: 'superseded' }).eq('id', a.id).select('id');
-      if (u.error) throw fromDb(u.error, 'routing');
-      if (!u.data?.length) throw noRows('routings');
-    }
-    const id = await nextId(db, 'RTG');
-    const v = rows.reduce((m, x) => Math.max(m, x.route_version), 0) + 1;
-    const r = await db.from('routings').insert({ id, product_code: p.part_no, product_name: p.name, route_version: v, status: 'active', stages, notes: body.notes || null }).select('*');
-    if (r.error) throw fromDb(r.error, 'routing');
-    await db.from('products').update({ routing_id: id }).eq('id', p.id);
-    res.status(201).json(toRouting(one<RoutingRow>(r)));
+    const body = parseStages(req.body);
+    const id = await call(db, 'save_routing_version', { p_product_id: req.params.id, p_stages: body.stages, p_notes: body.notes }, 'routing');
+    res.status(201).json(await routingById(db, id));
   } catch (e) { next(e); }
 });
 
@@ -324,28 +276,18 @@ export const routingRoutes = Router();
 routingRoutes.put('/:id', async (req, res, next) => {
   try {
     const { db } = ctx(req);
-    const body = parse(RoutingInput, req.body);
+    const body = parseStages(req.body);
     const version = needVersion(req.body);
-    const cur = one<RoutingRow>(await db.from('routings').select('*').eq('id', req.params.id));
-    if (!cur) throw new ApiError(404, 'not_found', 'Routing not found.');
-    if (cur.status !== 'active') throw new ApiError(409, 'locked', cur.status === 'locked' ? 'This routing is locked and cannot be edited — create a new version instead.' : 'This routing version has been superseded — edit the active version.');
-    const r = await db.from('routings').update({ stages: checkStages(body.stages), notes: body.notes || null, version }).eq('id', cur.id).select('*');
-    if (r.error) throw fromDb(r.error, 'routing');
-    if (!r.data?.length) throw noRows('routings');
-    res.json(toRouting(one<RoutingRow>(r)));
+    await call(db, 'update_routing', { p_id: req.params.id, p_version: version, p_stages: body.stages, p_notes: body.notes }, 'routing');
+    res.json(await routingById(db, req.params.id));
   } catch (e) { next(e); }
 });
 routingRoutes.post('/:id/lock', async (req, res, next) => {
   try {
-    const { db, staff } = ctx(req);
+    const { db } = ctx(req);
     const version = needVersion(req.body);
-    const cur = one<RoutingRow>(await db.from('routings').select('*').eq('id', req.params.id));
-    if (!cur) throw new ApiError(404, 'not_found', 'Routing not found.');
-    if (cur.status !== 'active') throw new ApiError(409, 'locked', 'Only the active routing can be locked.');
-    const r = await db.from('routings').update({ status: 'locked', locked_at: today(), locked_by: staff.name, version }).eq('id', cur.id).select('*');
-    if (r.error) throw fromDb(r.error, 'routing');
-    if (!r.data?.length) throw noRows('routings');
-    res.json(toRouting(one<RoutingRow>(r)));
+    await call(db, 'lock_routing', { p_id: req.params.id, p_version: version }, 'routing');
+    res.json(await routingById(db, req.params.id));
   } catch (e) { next(e); }
 });
 

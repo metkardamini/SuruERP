@@ -72,7 +72,7 @@ export function DrawingForm({ preset, onClose }: { preset?: Partial<Drawing>; on
           <div className={'fg' + bad('revision')}><label>Revision <span className="req">*</span></label><input aria-label="Drawing revision" placeholder="A, B, 01…" value={f.revision} onChange={(e) => setF({ ...f, revision: e.target.value })} /></div>
         </div>
         <div className="fg"><label>Notes</label><input aria-label="Drawing notes" placeholder="What changed in this revision" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></div>
-        <div className="fg"><label>Drawing file</label>
+        <div className={'fg' + bad('file')}><label>Drawing file <span className="req">*</span></label>
           {file ? <FileList files={[file]} onRemove={() => setFile(null)} /> : <FileDrop kind="drawing" entity={f.item || 'unassigned'} multiple={false} accept=".pdf,.png,.jpg,.jpeg,.dwg,.dxf,.step,.stp,.igs,.iges" label="Upload the drawing (PDF, image or CAD)" onUploaded={setFile} />}</div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Cancel</button>
           <button className="btn primary" disabled={go.isPending} onClick={() => { setErr(null); go.mutate(); }}>Register</button></div>

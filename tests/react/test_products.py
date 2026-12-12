@@ -1,4 +1,4 @@
-"""React app slice 3 (10 Dec): Product master — register, product hub, BOM, routing, drawings, stock. Real React build + real Node API on the in-memory database.
+"""React app slice 3 (10 Dec; second pass 12 Dec): Product master — register, product hub (a new product needs its drawing), BOM (Admin / PPC only), routing versions, drawings, stock. Real React build + real Node API on the in-memory database.
 Usage: python3 tests/react/test_products.py"""
 import base64, json, os, subprocess, sys, time
 from playwright.sync_api import sync_playwright
@@ -10,10 +10,10 @@ def check(n, cond, detail=''):
 def jwt(sub):
     b = lambda o: base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip('=')
     return b({'alg': 'HS256', 'typ': 'JWT'}) + '.' + b({'sub': sub, 'role': 'authenticated', 'exp': int(time.time()) + 3600, 'aud': 'authenticated'}) + '.sig'
-PINS = {'st-001': '1111', 'st-003': '3333', 'st-004': '4444', 'st-010': '5555'}
+PINS = {'st-001': '1111', 'st-003': '3333', 'st-004': '4444', 'st-010': '5555', 'st-020': '2020'}
 
 subprocess.run(['pkill', '-f', 'serve-fake'], check=False); subprocess.run(['pkill', '-f', 'vite preview'], check=False); time.sleep(1)  # leftovers from an earlier run
-env = dict(os.environ, ALLOWED_ORIGINS='http://localhost:4173', PORT='8787')
+env = dict(os.environ, ALLOWED_ORIGINS='http://localhost:4173', PORT='8787', FAKE_PM='1')
 api = subprocess.Popen(['npx', 'tsx', 'test/serve-fake.ts'], cwd=os.path.join(ROOT, 'api'), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
 subprocess.run(['npx', 'vite', 'build'], cwd=os.path.join(ROOT, 'app'), env=dict(os.environ, VITE_API_URL='http://localhost:8787'), check=True, capture_output=True)
 web = subprocess.Popen(['npx', 'vite', 'preview', '--port', '4173', '--strictPort'], cwd=os.path.join(ROOT, 'app'), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
@@ -52,12 +52,19 @@ try:
         pg.click('text=Add product'); pg.wait_for_selector('[role=dialog]')
         check('P2 BOM / Routing / Stock tabs locked until the product is saved', 'Save the product on this tab first' in pg.inner_text('[role=dialog]'))
         pg.fill('[aria-label="Product code"]', 'demo prd 001'); pg.fill('[aria-label="Product name"]', 'Pump shaft'); pg.click('button:has-text("Save product")'); pg.wait_for_selector('[role=dialog] [role=alert]')
-        check('P3 duplicate Product Code refused however it is typed', 'already exists' in pg.inner_text('[role=dialog] [role=alert]') and pg.is_visible('.fg.bad'))
+        check('P3a a new product without its drawing is refused (BR-PROD-004), drawing section highlighted', 'Drawing upload is mandatory' in pg.inner_text('[role=dialog] [role=alert]') and pg.is_visible('.fg.bad >> text=Upload the drawing'))
+        open('/tmp/KSB-DWG-1.pdf', 'wb').write(b'%PDF-1.4 drawing')
+        pg.set_input_files('[role=dialog] input[aria-label="Upload the drawing (PDF, image or CAD)"]', '/tmp/KSB-DWG-1.pdf'); pg.wait_for_selector('[role=dialog] .file-row:has-text("KSB-DWG-1.pdf")')
+        pg.fill('[aria-label="New drawing no"]', 'KSB-DWG-1'); pg.fill('[aria-label="New drawing revision"]', 'A')
+        pg.click('button:has-text("Save product")'); pg.wait_for_selector('[role=dialog] [role=alert]:has-text("already exists")')
+        check('P3 duplicate Product Code refused however it is typed (file sent straight to storage first)', 'already exists (DEMO-PRD-001)' in pg.inner_text('[role=dialog] [role=alert]') and pg.is_visible('.fg.bad [aria-label="Product code"]'))
         pg.fill('[aria-label="Product code"]', 'IN003910'); pg.fill('[aria-label="HSN code"]', '84139120'); pg.fill('[aria-label="Weight (kg)"]', '2.5'); pg.fill('[aria-label="OD (mm)"]', '50')
         pg.click('button:has-text("Assembly")'); pg.click('button:has-text("Single part")')
         pg.click('[role=dialog] button:has-text("Add")'); pg.select_option('[aria-label="Alias 1 customer"]', 'CUS-001'); pg.fill('[aria-label="Alias 1 name"]', 'Shaft A')
         pg.click('button:has-text("Save product")'); t = toast(); pg.wait_for_selector('.mt:has-text("IN003910")')
         check('P4 product saved with a server ID; the window stays open on the new product', 'saved as PT-' in t and pg.is_visible('[role=tab]:has-text("Bill of material")'), t)
+        pg.click('[role=tab]:has-text("Drawings")'); pg.wait_for_selector('#drawings-table >> text=KSB-DWG-1.pdf')
+        check('P4b the drawing went into the Drawing register with the product (rev A, customer drawing no.)', 'KSB-DWG-1' in pg.inner_text('#drawings-table') and pg.input_value('[aria-label="Customer drawing no."]') == 'KSB-DWG-1')
 
         pg.click('[role=tab]:has-text("Bill of material")'); pg.wait_for_selector('[aria-label="Raw material stock item"]')
         pg.click('button:has-text("Save BOM entry")'); pg.wait_for_selector('[role=dialog] [role=alert]')
@@ -89,17 +96,25 @@ try:
         pg.click('button:has-text("Save routing")'); t = toast('V2'); pg.wait_for_selector('text=V2')
         check('P13 V2 saved, V1 stays locked in history', 'V2 saved' in t and pg.locator('text=Locked').count() >= 1, t)
 
-        pg.click('[role=tab]:has-text("Drawings")'); pg.fill('[aria-label="Customer drawing no."]', 'KSB-DWG-1'); pg.click('button:has-text("Save product")'); toast()
+        pg.click('[role=tab]:has-text("Drawings")'); pg.fill('[aria-label="Suru internal drawing no."]', 'SI-2026-001'); pg.click('button:has-text("Save product")'); toast('Product updated')
         pg.click('[role=tab]:has-text("Stock")')
         check('P14 stock tab answers for a product without stock', 'No stock record' in pg.inner_text('[role=dialog]'))
         pg.screenshot(path='/tmp/shot_product_hub.png')
         pg.click('.xb'); pg.wait_for_selector('#pm-table tr:has-text("IN003910")')
         row = pg.inner_text('#pm-table tr:has-text("IN003910")')
         tiles = pg.eval_on_selector_all('.tile .tv', 'n=>n.map(x=>x.textContent)')
-        check('P15 list shows the new product with BOM + routing ticks and 1 customer alias', row.count('✓') == 3 and '1' in row and tiles == ['3', '3', '0', '1'], (row, tiles))
+        check('P15 list shows the new product with both drawings, BOM + routing ticks and 1 customer alias', row.count('✓') == 4 and '1' in row and tiles == ['3', '3', '0', '1'], (row, tiles))
         pg.fill('input[placeholder^="Search product code"]', 'shaft a')
         check('P16 search finds a product by its customer alias', pg.locator('#pm-table tbody tr').count() == 1)
         pg.screenshot(path='/tmp/shot_products.png')
+        pg.click('.tb-av'); pg.click('text=Log out'); pg.wait_for_selector('button:has-text("Log in")')
+        login('Admin / Office', 'ST-020', '2020')
+        pg.goto('http://localhost:4173/products'); pg.wait_for_selector('#pm-table tr:has-text("IN003910")'); pg.click('#pm-table tr:has-text("IN003910")')
+        pg.click('[role=tab]:has-text("Bill of material")'); pg.wait_for_selector('.ro-note')
+        check('P18 Production Manager sees the BOM read-only (BR-BOM-001: Admin / PPC only)', 'Only Admin and PPC' in pg.inner_text('.ro-note') and pg.locator('button:has-text("Save BOM entry")').count() == 0 and '0.8 kg' in pg.inner_text('[role=dialog]'))
+        pg.click('[role=tab]:has-text("Routing")'); pg.wait_for_selector('text=Version history')
+        check('P19 Production Manager can still keep routings (Save routing offered)', pg.locator('button:has-text("Save routing")').count() == 1)
+        pg.click('.xb')
         pg.click('.tb-av'); pg.click('text=Log out'); pg.wait_for_selector('button:has-text("Log in")')
         login('Production Staff', 'ST-003', '3333')
         pg.goto('http://localhost:4173/products'); pg.wait_for_selector('.content-wrap')
