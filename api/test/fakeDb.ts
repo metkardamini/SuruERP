@@ -330,10 +330,70 @@ export function makeFakeDb() {
       // Sale Order business functions (the real rules live in the database; these mirror the refusals the API passes on).
       const line = (id: string) => tables.po_items.find((x) => x.id === id);
       const refuse = (c: string, m: string) => err(`${c}: ${m}`, 'P0001');
+      // 021: PO + lines together (duplicate rule), version-checked line decisions / acceptance, first opening of a PO.
+      if (name === 'create_purchase_order') {
+        if (!can(me, 'poinbox')) return refuse('NOT_ALLOWED', 'Only Sale Order roles (Admin, PPC, Production Manager) can add POs.');
+        const p = args.p as Row; const no = String(p.poNo ?? '').trim(); const src = p.source ?? 'manual';
+        if (!no || !p.customerId || !p.dueDate) return refuse('INVALID', 'Select customer, enter PO number and due date.');
+        const cust = tables.customers.find((c) => c.id === p.customerId);
+        if (!cust) return refuse('INVALID', 'Customer not found.');
+        if (!cust.active) return refuse('INVALID', `${cust.name} is inactive — activate the customer first.`);
+        const poDate = p.poDate || '2026-12-13';
+        if (p.dueDate < poDate) return refuse('INVALID', 'Due date cannot be before the PO date.');
+        const lines = (p.lines ?? []) as Row[];
+        if (!lines.length) return refuse('INVALID', 'Add at least one line item.');
+        const dupOf = tables.purchase_orders.filter((x) => normCode(x.po_no) === normCode(no) && !x.is_re_received)
+          .find((x) => { const its = tables.po_items.filter((i) => i.po_id === x.id); return !its.length || its.some((i) => i.status !== 'discarded'); });
+        if (dupOf && src === 'manual') return refuse('DUPLICATE_PO', `PO ${no} already exists in the system. If this is an updated/resent version, upload it as a PDF instead — that goes to the Re-received section for review.`);
+        const lno = (l: Row, i: number) => (l.lineNo ? Number(l.lineNo) : (i + 1) * 10);
+        const missing = lines.map((l, i) => (String(l.itemCode ?? '').trim() ? null : lno(l, i))).filter((x) => x != null);
+        if (missing.length) return refuse('INVALID', `Item code is required for line item${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}.`);
+        const codes = new Set<string>();
+        for (const [i, l] of lines.entries()) {
+          if (!(Number(l.qty) > 0)) return refuse('INVALID', `Quantity must be more than 0 for line item ${lno(l, i)}.`);
+          if (codes.has(normCode(l.itemCode))) return refuse('INVALID', `Item ${String(l.itemCode).trim()} appears twice on this PO — combine the quantities into one line.`);
+          codes.add(normCode(l.itemCode));
+        }
+        counters.PO = (counters.PO ?? 1) + 1; const pid = `PO-${String(counters.PO).padStart(4, '0')}`;
+        const c = p.contact ?? {};
+        tables.purchase_orders.push(derive('purchase_orders', { id: pid, po_no: no, customer_id: cust.id, customer_name: cust.name, po_date: poDate, due_date: p.dueDate, plant_no: p.plantNo || null,
+          source: src, status: 'open', is_re_received: !!dupOf, re_received_from_id: dupOf?.id ?? null, extra: { contact: c.name || c.phone || c.email ? { name: c.name ?? '', phone: c.phone ?? '', email: c.email ?? '' } : null }, version: 1 }));
+        lines.forEach((l, i) => {
+          counters.POI = (counters.POI ?? 2) + 1; const price = l.price == null || l.price === '' ? null : Number(l.price);
+          tables.po_items.push(derive('po_items', { id: `POI-${String(counters.POI).padStart(4, '0')}`, po_id: pid, line_no: lno(l, i), item_code: String(l.itemCode).trim(), description: l.description || null, material: l.material || null,
+            qty: Number(l.qty), unit: l.unit || 'Nos', value: price == null ? null : Math.round(price * Number(l.qty) * 100) / 100, delivery_date: l.deliveryDate || p.dueDate, status: 'pending', qty_dispatched: 0, order_id: null,
+            extra: { price: price ?? 0, drawingRef: l.drawingRef ?? '', partialDispatch: !!l.partialDispatch }, version: 1 }));
+        });
+        log(null, 'PO inbox', dupOf ? 'po_re_received' : 'po_added', `PO ${no}`);
+        return { data: pid, error: null };
+      }
+      if (name === 'mark_po_viewed') {
+        if (!can(me, 'poinbox')) return refuse('NOT_ALLOWED', 'Only Sale Order roles can open POs.');
+        const po = tables.purchase_orders.find((x) => x.id === args.p_po_id);
+        if (po && !po.extra?.viewedAt) { po.extra = { ...po.extra, viewedAt: '2026-12-13T06:00:00Z', viewedBy: me.name }; po.version += 1; }
+        return { data: null, error: null };
+      }
+      if (name === 'decide_po_line' || name === 'accept_po_line_checked') {
+        if (!can(me, 'poinbox')) return refuse('NOT_ALLOWED', 'Only Sale Order roles can change PO lines.');
+        if (name === 'decide_po_line' && args.p_action === 'discard' && !String(args.p_text ?? '').trim()) return refuse('NO_REASON', 'Enter the reason for discarding.');
+        const it = line(args.p_po_item_id); if (!it) return refuse('NOT_FOUND', 'PO line not found.');
+        if (args.p_version != null && args.p_version !== it.version) return err('stale_row: po_items was changed by someone else', '40001');
+        const bump = (r: { data: unknown; error: unknown }) => { if (!r.error) it.version += 1; return r; };
+        if (name === 'decide_po_line') {
+          const fn = { discuss: 'discuss_po_line', discard: 'discard_po_line', restore: 'restore_po_line' }[args.p_action as string];
+          if (!fn) return refuse('INVALID', 'Unknown PO line action.');
+          return bump(await rpc(fn, { p_po_item_id: it.id, p_note: args.p_text, p_reason: args.p_text }));
+        }
+        const before = { ...it.extra };
+        if (String(args.p_fg_override_reason ?? '').trim()) it.extra = { ...it.extra, fg_override_reason: String(args.p_fg_override_reason).trim() };
+        const r = await rpc('accept_po_line', { ...args, p_po_item_id: it.id });
+        if (r.error) { it.extra = before; return r; }   // all or nothing: the override reason does not stay behind
+        return bump(r);
+      }
       if (['accept_po_line', 'discuss_po_line', 'discard_po_line', 'restore_po_line', 'set_fg_override'].includes(name)) {
         if (!can(me, 'poinbox')) return refuse('NOT_ALLOWED', 'Only Sale Order roles can do this.');
         const it = line(args.p_po_item_id); if (!it) return refuse('NOT_FOUND', 'PO line not found.');
-        if (name === 'restore_po_line') { if (it.status !== 'discarded') return refuse('BAD_STATE', 'Only a discarded line can be restored.'); it.status = 'pending'; return { data: null, error: null }; }
+        if (name === 'restore_po_line') { if (it.status !== 'discarded') return refuse('BAD_STATE', 'Only a discarded line can be restored.'); it.status = 'pending'; const { discardReason: _r, discardedAt: _a, discardedBy: _b, ...rest } = it.extra ?? {}; it.extra = rest; return { data: null, error: null }; }
         if (!['pending', 'discussing'].includes(it.status)) return refuse('BAD_STATE', `This PO line is already ${it.status}.`);
         if (name === 'set_fg_override') { it.extra = { ...it.extra, fg_override_reason: args.p_reason }; return { data: null, error: null }; }
         if (name === 'discuss_po_line') { if (it.status !== 'pending') return refuse('BAD_STATE', 'Only a pending line can go to discussion.'); it.status = 'discussing'; it.extra = { ...it.extra, discussion: args.p_note }; return { data: null, error: null }; }
@@ -342,12 +402,14 @@ export function makeFakeDb() {
         const fgq = Number(args.p_fg_qty ?? 0);
         if (fgq > free) return refuse('FG_SHORT', `Only ${free} available in finished goods for ${it.item_code}.`);
         if (fgq < Math.min(free, it.qty) && !it.extra?.fg_override_reason) return refuse('FG_OVERRIDE_REASON', `${Math.min(free, it.qty)} are free in finished goods. Record a reason (FG override) to manufacture instead of using them.`);
-        if (args.p_type === 'inhouse' && fgq < it.qty && !(args.p_stages ?? []).length) return refuse('NO_STAGES', 'Select at least one manufacturing stage.');
+        if (args.p_type === 'inhouse' && fgq < it.qty && !(args.p_stages ?? []).length && !(args.p_components ?? []).length) return refuse('NO_STAGES', 'Select at least one manufacturing stage.');
         if (args.p_type === 'outsourced' && !args.p_vendor_id) return refuse('NO_VENDOR', 'Select a vendor.');
+        if (args.p_type === 'outsourced' && !args.p_return_date) return refuse('NO_RETURN_DATE', 'Enter expected return date.');
+        if (args.p_type === 'outsourced' && !['suru', 'vendor'].includes(args.p_rm_supply)) return refuse('NO_RM_SUPPLY', 'Select whether Suru or the vendor supplies the raw material.');
         const oid = `ORD-${String(++counters.ORD).padStart(5, '0')}`;
         const po = tables.purchase_orders.find((x) => x.id === it.po_id) ?? {};
         tables.orders.push({ id: oid, process_order_id: `${po.po_no}-${it.line_no}`, po_id: it.po_id, po_item_id: it.id, po_no: po.po_no, customer: po.customer_name, customer_item_no: it.item_code,
-          description: it.description, part_type: 'single', qty: it.qty, unit: it.unit, fg_qty: fgq, mfg_qty: it.qty - fgq, mfg_type: args.p_type, vendor: null, rm_supply: args.p_rm_supply ?? null,
+          description: it.description, part_type: (args.p_components ?? []).length ? 'assembly' : 'single', assembly_components: args.p_components ?? [], qty: it.qty, unit: it.unit, fg_qty: fgq, mfg_qty: it.qty - fgq, mfg_type: args.p_type, vendor: null, rm_supply: args.p_rm_supply ?? null,
           batch_id: `B-${oid}`, delivery_date: it.delivery_date, due_date: po.due_date, express: !!args.p_express, prod_started: false, qty_dispatched: 0, waiting_on_rm: false,
           linked_from_order: null, status: fgq >= it.qty ? 'ready_for_dispatch' : 'accepted', extra: fgq > 0 ? { fg_from_stock: fgq } : {}, fg_qty_released: 0, created_at: new Date().toISOString(), version: 1 });
         const mfg = it.qty - fgq;

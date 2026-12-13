@@ -327,3 +327,18 @@ Files: the API now hands the browser a short-lived **signed upload link** (`POST
 to the private `erp-files` bucket and rows keep only the path. Downloads stay as 10-minute signed links.
 
 Checks: `supabase/tests/010_product_data_checks.sql`, 39 checks, all PASS on live 12 Dec 2026.
+
+## Sale Orders, second pass (migrations 021, 022 — 13 Dec 2026)
+
+The PO inbox steps that touch several rows now each run as one database function. The 016 functions (`accept_po_line`,
+`discuss_po_line`, `discard_po_line`, `restore_po_line`, `set_fg_override`) are unchanged; the new ones wrap them.
+
+| Function | Who | What it does |
+| --- | --- | --- |
+| `create_purchase_order(p)` | Sale Order roles (Admin, PPC, Production Manager) | A PO **and all its lines** in one step (server IDs `PO-` / `POI-`). Refuses: missing customer / PO number / due date ("Select customer, enter PO number and due date."), unknown or inactive customer, due date before PO date, no lines, lines without item code (message lists the line numbers), quantity ≤ 0, a line number or Product Code used twice on the PO. **Duplicate PO number** (BR-PO-001/003): compared by its key (`norm_code`: capitals, spaces, dashes, leading zeros ignored) against every PO of every customer that is not itself a re-received copy; a PO whose every line was discarded does not count. Manual entry of a duplicate is refused (`DUPLICATE_PO`, original ERP message); a copy with `source = 'uploaded'` (PDF reading, 19 Dec) is kept as re-received and linked to the earlier PO. Two people entering the same number at once cannot both get through (lock on the number). Logs `po_added` / `po_re_received`. |
+| `decide_po_line(line, version, action, text)` | Sale Order roles | `discuss` / `discard` (reason required) / `restore` (Undo). Refused with 40001 if the line changed since the user loaded it (`version`; `null` skips the check). |
+| `accept_po_line_checked(line, version, fg_override_reason, …accept_po_line inputs)` | Sale Order roles | Version check, FG override reason (if any) and `accept_po_line` in one step — a refused acceptance leaves no override reason behind. |
+| `mark_po_viewed(po)` | Sale Order roles | First opening of a PO (detail screen): stores `extra.viewedAt/viewedBy` once. A pending line on a PO nobody has opened shows as **New** in the inbox (original `poItemDisplayStatus`). POs that existed before 13 Dec were marked as opened. |
+| `_po_line_version`, `po_duplicate_of` | internal only (022) | Helpers for the functions above; signed-in users cannot call them directly. |
+
+Checks: `supabase/tests/011_sale_orders_2_checks.sql`, 29 checks, all PASS on live 13 Dec 2026.

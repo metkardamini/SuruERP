@@ -15,6 +15,7 @@ import { OrganizationProfile } from './pages/admin/OrganizationProfile';
 import { RolesPermissions } from './pages/admin/RolesPermissions';
 import { ProductMaster } from './pages/products/ProductMaster';
 import { SaleOrders } from './pages/sales/SaleOrders';
+import { PoDetail } from './pages/sales/PoDetail';
 import { ProductionDashboard } from './pages/production/ProductionDashboard';
 import { ProductionQueue } from './pages/production/ProductionQueue';
 import { QcDashboard } from './pages/qc/QcDashboard';
@@ -46,6 +47,10 @@ export function App() {
           {/* One route per address; a hub page's entry (who may open it) wins over its sidebar copy. */}
           {[...HUB_PAGES, ...NAV.flatMap((g) => g.items)].filter((i, n, all) => all.findIndex((x) => x.path === i.path) === n).map((i) => (
             <Route key={i.path} path={i.path} element={!allowed(i, can, me?.staff.role ?? '') ? <ComingSoon title="Not available for your role" /> : READY[i.path] ?? <ComingSoon title={i.label} />} />
+          ))}
+          {/* PO detail: same access as the PO inbox. */}
+          {NAV.flatMap((g) => g.items).filter((i) => i.path === '/sale-orders').slice(0, 1).map((i) => (
+            <Route key="po-detail" path="/sale-orders/:poId" element={allowed(i, can, me?.staff.role ?? '') ? <PoDetail /> : <ComingSoon title="Not available for your role" />} />
           ))}
           <Route path="*" element={<ComingSoon title="Page not found" />} />
         </Route>

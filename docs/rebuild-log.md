@@ -3,6 +3,81 @@
 Running log of the React + Node rebuild: what was built each day, choices made on Damini's behalf, and open questions.
 Newest entry first.
 
+## 13 Dec 2026 — Sale Orders (PO inbox), second pass
+
+**Where it started:** the PO inbox, Add PO and Accept screens were built on 10 Dec. Today was a second pass against the original
+ERP (renderInbox, checkPODuplicate, subManual, the Accept window) and the build rules.
+
+**What works now**
+- **Inbox in sections, as the original:** *New POs — waiting for review* (New / Pending / Discussing lines), *Accepted — in process*
+  (with the order and its production status), and a separate, collapsible *Re-received POs* section for copies of a PO number that
+  arrive again, each with "compare". A line on a PO nobody has opened yet shows **New**; once someone opens the PO it shows **Pending**.
+  Tiles, search, Export and Discarded (PO history) work as before; clicking a PO number opens the PO.
+- **PO detail screen (new):** PO header (dates, plant, how it was entered, value of open lines, contact with edit), every line including
+  discarded ones (line no., price, value, drawing ref, partial dispatch, discussion note, discard reason and who/when, FG override reason,
+  order and its status) and the same actions as the inbox. Re-received copies link to the earlier copy and the comparison.
+- **Add PO manually:** the PO and all its lines are now saved together by the database (before: one save per line from the API, so a
+  failure half-way left a PO with some lines). Line number, partial-dispatch tick and contact email added. The original checks and words:
+  "Select customer, enter PO number and due date.", "Item code is required for line items: 10, 30." (the item-code box is marked red),
+  "Add at least one line item.". Empty rows are ignored.
+- **Duplicate PO number refused** (BR-PO-001/003, TC-PO-002), in any spelling ("45-00001" = "4500001") and for any customer, with the
+  original advice to upload the revised PDF instead. **Before today the API accepted it and silently made it a "re-received" PO.**
+  The number becomes free again if every line of the earlier PO was discarded (as the original).
+- **Discard and Undo** (with reason, who and when); Undo brings the line back to Pending.
+- **Acceptance:** FG-only, in-house with stages (any stage can go to a vendor), outsourced (vendor, expected return date, who supplies RM),
+  express, acceptance notes, and now **Single part / Assembly**: for an assembly you list the components (pre-filled from the BOM) and
+  "Check component stock" shows, per component, free finished goods, what is needed and what is short, and how many assemblies can be
+  built now (SCN-005/006). The FG override reason and the acceptance are saved together (before: two separate saves). Checks show one at
+  a time with the original words ("Select a vendor.", "Enter expected return date.", …) and mark the field.
+- **Two people at once:** every line action and the contact edit carry the version the user loaded; if someone else changed the line
+  meanwhile, the save is refused with "Someone else changed this PO line at the same time. Reload and make your change again."
+- Fixed on the way: an empty price was saved as ₹0 (line value ₹0); it now stays empty.
+- Database: migrations 021 and 022 applied to Supabase (add / replace only). Details in `docs/database.md` → "Sale Orders, second pass".
+
+**Tests:** database 29/29 PASS on live (`011_sale_orders_2_checks.sql`); API 203/203 (`sales.test.ts` rewritten, 40 tests); browser
+215/215 across all 16 browser tests (new `test_sale_orders.py` 24/24, zero console errors besides the 2 refusals it causes on purpose —
+duplicate PO number and stale save; `test_sales.py` 20/20 updated for the duplicate rule and Undo); typecheck clean. Security check: one
+new finding from today's own migration (two internal helpers callable by any signed-in user) — fixed by migration 022 and covered by checks
+H1–H2. Nothing else new.
+
+**Scenario workbooks for this module**
+| Scenario | Covered by |
+| --- | --- |
+| TC-PO-001 accept valid PO | API SL3/SL4, database A4, browser O12/O16/O18 |
+| TC-PO-002 duplicate PO | API SO3/SO3a, database D1/D4, browser O6, test_sales S19 |
+| TC-PO-003 PO revision received | Re-received copy + line-by-line compare: API SO3b, database D2/D3, browser O2/O3. A revision can only arrive by upload, which comes on 19 Dec |
+| TC-PO-004 production before acceptance blocked | Orders exist only after acceptance (database 008, 10 Dec); production screens tomorrow |
+| SCN-022 PO revision → difference report | API SO3b, browser O3 |
+| SCN-001 existing FG available | API SL3, browser O12 |
+| SCN-002 new single part in-house | API SL9, database A4, browser test_sales S11 |
+| SCN-004 outsourced product | API SL8, database A6, browser O17/O18 |
+| SCN-005 / SCN-006 assembly, all / part of components available | API SL10/SL11, browser O14/O15 (acceptance check only; building assemblies is the order window, 10 Dec) |
+| SCN-007 historical routing reused | Accept window pre-fills the active routing (10 Dec); API SL9 |
+| SCN-054 RM not deducted at acceptance | database 008 (10 Dec), unchanged |
+| TC-PO-005 / 006 hold (with reason) | Order window (database 008, 10 Dec); not part of the inbox |
+
+**Choices made on your behalf**
+1. **Duplicate PO number is checked across all customers**, as the original and BR-PO-001 ("every PO must have a unique PO number"),
+   ignoring capitals, spaces, dashes and leading zeros. If two customers can really use the same PO number, tell me and I'll make it per customer.
+2. **Manual entry never creates a "re-received" PO** (as the original): a revised copy comes in through PDF upload (19 Dec), which the
+   database already handles. Until then there is no screen that creates a re-received PO.
+3. **Discard is available on Pending lines too** (the original only offered it after "Discuss"). The database allowed it already and the
+   duplicate-PO rule needs it (discard every line of a mistaken PO to free its number).
+4. **"New" means nobody has opened the PO yet** (opening the PO detail marks it for everyone), not per person. POs entered before today
+   count as opened.
+5. Acceptance defaults to **Single part**, or Assembly when the BOM says so (the original made you pick each time).
+6. Assembly acceptance only lists the components and checks their stock; component orders are planned from the order afterwards, as in
+   the existing order window (the original's per-component declaration screen is not rebuilt).
+7. Line numbers default to 10, 20, 30 … (SAP style, as the 10 Dec build) and can be typed; the Process Order ID uses them
+   (e.g. `4500001-10-DEMOPRD001`).
+
+**Questions for you**
+1. Choice 1: is a PO number unique across all customers, or only per customer?
+2. Should an accepted line be undoable from the inbox (the original removed the order)? Today an accepted line is cancelled from the order
+   window (cancel order), which puts the line back to Pending with the impact shown.
+3. The 10 Dec "Database business functions" row in the plan sheet is still "Blocked"; its functions are live and today's work runs on them.
+   Change it to Done when you have checked.
+
 ## 12 Dec 2026 — Product data (Product master, BOM, Routing, Drawing register)
 
 **Where it started:** these screens were already built on 10 Dec (no log entry that day). Today was a second pass against the

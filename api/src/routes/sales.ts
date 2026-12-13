@@ -1,4 +1,4 @@
-import { Router } from 'express';
+import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { ctx } from '../lib/auth.js';
 import { ApiError, fromDb } from '../lib/errors.js';
@@ -31,7 +31,7 @@ const toLine = (i: ItemRow, o?: OrderRow) => ({
   price: Number((i.extra?.price as number) ?? 0) || null, value: i.value, deliveryDate: i.delivery_date, drawingRef: String(i.extra?.drawingRef ?? ''),
   status: i.status ?? 'pending', qtyDispatched: Number(i.qty_dispatched ?? 0), orderId: i.order_id,
   discussion: (i.extra?.discussion as string) ?? null, discardReason: (i.extra?.discardReason as string) ?? null, discardedAt: (i.extra?.discardedAt as string) ?? null, discardedBy: (i.extra?.discardedBy as string) ?? null,
-  fgOverrideReason: (i.extra?.fg_override_reason as string) ?? null, version: i.version,
+  fgOverrideReason: (i.extra?.fg_override_reason as string) ?? null, partialDispatch: !!i.extra?.partialDispatch, version: i.version,
   order: o ? {
     id: o.id, status: o.status, fgQty: Number(o.fg_qty), mfgQty: Number(o.mfg_qty), mfgType: o.mfg_type, batchId: o.batch_id, qtyDispatched: Number(o.qty_dispatched),
     rmShort: Array.isArray((o.extra?.rm_check as { short?: unknown[] })?.short) && ((o.extra.rm_check as { short: unknown[] }).short.length > 0),
@@ -40,7 +40,7 @@ const toLine = (i: ItemRow, o?: OrderRow) => ({
 const toPo = (p: PoRow, lines: ReturnType<typeof toLine>[]) => ({
   id: p.id, poNo: p.po_no, customerId: p.customer_id, customer: p.customer_name ?? '', poDate: p.po_date, dueDate: p.due_date, plantNo: p.plant_no ?? '',
   source: p.source ?? 'manual', isReReceived: p.is_re_received, reReceivedFromId: p.re_received_from_id,
-  contact: (p.extra?.contact as { name?: string; phone?: string; email?: string }) ?? null, createdAt: p.created_at ?? null, version: p.version, lines,
+  contact: (p.extra?.contact as { name?: string; phone?: string; email?: string }) ?? null, createdAt: p.created_at ?? null, viewed: !!p.extra?.viewedAt, version: p.version, lines,
 });
 
 export async function loadPos(db: Db, poId?: string) {
@@ -64,83 +64,113 @@ saleOrderRoutes.get('/', async (req, res, next) => {
   try { res.json(await loadPos(ctx(req).db)); } catch (e) { next(e); }
 });
 
-const LineInput = z.object({
-  itemCode: z.string().trim().min(1, 'Every line needs an item code (Product Code).'), description: blank, material: blank,
-  qty: z.coerce.number().positive('Quantity must be more than 0.'), unit: z.string().trim().optional().default('Nos'),
-  price: z.union([z.coerce.number().nonnegative(), z.literal(''), z.null()]).optional().transform((v) => (v === '' || v == null ? null : Number(v))),
-  deliveryDate: optDate, drawingRef: blank,
-});
-const PoInput = z.object({
-  poNo: z.string().trim().min(1, 'PO number is required.'),
-  customerId: z.string().trim().min(1, 'Choose the customer.'),
-  poDate: isoDate, dueDate: isoDate, plantNo: blank,
-  contact: z.object({ name: blank, phone: blank, email: blank }).optional().default({ name: '', phone: '', email: '' }),
-  lines: z.array(LineInput).min(1, 'Add at least one line item.'),
-}).superRefine((p, k) => {
-  if (p.dueDate < p.poDate) k.addIssue({ code: 'custom', path: ['dueDate'], message: 'Due date cannot be before the PO date.' });
-  const seen = new Set<string>();
-  p.lines.forEach((l, i) => {
-    const key = normCode(l.itemCode);
-    if (seen.has(key)) k.addIssue({ code: 'custom', path: ['lines', i, 'itemCode'], message: `Item ${l.itemCode} appears twice on this PO — combine the quantities into one line.` });
-    seen.add(key);
-  });
+// One PO with all its lines (including discarded ones) — the PO detail screen.
+saleOrderRoutes.get('/:id', async (req, res, next) => {
+  try {
+    const po = (await loadPos(ctx(req).db, req.params.id))[0];
+    if (!po) throw new ApiError(404, 'not_found', 'Purchase order not found.');
+    res.json(po);
+  } catch (e) { next(e); }
 });
 
-// Add a PO by hand. A PO number that already exists for the customer comes in as "re-received".
+const HEAD_MSG = 'Select customer, enter PO number and due date.';
+const LineInput = z.object({
+  lineNo: z.union([z.literal(''), z.null(), z.coerce.number().int('Line number must be a whole number above 0.').positive('Line number must be a whole number above 0.')]).optional()
+    .transform((v) => (v === '' || v == null ? null : Number(v))),
+  itemCode: z.string().trim().optional().default(''), description: blank, material: blank,
+  qty: z.union([z.literal(''), z.coerce.number()]).optional().transform((v) => (v === '' || v == null ? 0 : Number(v))),
+  unit: z.string().trim().optional().default('Nos'),
+  price: z.union([z.literal(''), z.null(), z.coerce.number().nonnegative('Price cannot be negative.')]).optional().transform((v) => (v === '' || v == null ? null : Number(v))),
+  deliveryDate: optDate, drawingRef: blank, partialDispatch: z.boolean().optional().default(false),
+});
+const PoInput = z.object({
+  customerId: blank, poNo: blank, dueDate: z.union([isoDate, z.literal('')]).optional().default(''),
+  poDate: z.union([isoDate, z.literal('')]).optional().default(''), plantNo: blank,
+  contact: z.object({ name: blank, phone: blank, email: blank }).optional().default({ name: '', phone: '', email: '' }),
+  lines: z.array(LineInput).optional().default([]),
+}).superRefine((p, k) => {
+  // Same order of checks and the same messages as the original Add PO manually window.
+  const head = !p.customerId ? 'customerId' : !p.poNo ? 'poNo' : !p.dueDate ? 'dueDate' : null;
+  if (head) { k.addIssue({ code: 'custom', path: [head], message: HEAD_MSG }); return; }
+  if (p.poDate && p.dueDate < p.poDate) { k.addIssue({ code: 'custom', path: ['dueDate'], message: 'Due date cannot be before the PO date.' }); return; }
+  if (!p.lines.length) { k.addIssue({ code: 'custom', path: ['lines'], message: 'Add at least one line item.' }); return; }
+  const no = (i: number) => p.lines[i].lineNo ?? (i + 1) * 10;
+  const missing = p.lines.map((l, i) => (l.itemCode ? null : no(i))).filter((x) => x != null);
+  if (missing.length) { k.addIssue({ code: 'custom', path: ['lines'], message: `Item code is required for line item${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}.` }); return; }
+  const seen = new Set<string>(); const nos = new Set<number>();
+  p.lines.forEach((l, i) => {
+    if (nos.has(no(i))) k.addIssue({ code: 'custom', path: ['lines', i, 'lineNo'], message: `Line number ${no(i)} is used twice on this PO.` });
+    if (!(l.qty > 0)) k.addIssue({ code: 'custom', path: ['lines', i, 'qty'], message: `Quantity must be more than 0 for line item ${no(i)}.` });
+    const key = normCode(l.itemCode);
+    if (seen.has(key)) k.addIssue({ code: 'custom', path: ['lines', i, 'itemCode'], message: `Item ${l.itemCode} appears twice on this PO — combine the quantities into one line.` });
+    seen.add(key); nos.add(no(i));
+  });
+});
+const PO_FIELD: Record<string, string> = { DUPLICATE_PO: 'poNo' };
+
+// Add a PO by hand: the PO and its lines are saved together by the database (create_purchase_order), which also
+// refuses a PO number that already exists (BR-PO-001/003) unless every line of the earlier PO was discarded.
 saleOrderRoutes.post('/', async (req, res, next) => {
   try {
     const { db } = ctx(req);
     const p = parse(PoInput, req.body);
-    const cust = ((await db.from('customers').select('id,name,active').eq('id', p.customerId)).data as { id: string; name: string; active: boolean }[] | null)?.[0];
-    if (!cust) throw Object.assign(new ApiError(400, 'invalid', 'Customer not found.'), { field: 'customerId' });
-    if (!cust.active) throw Object.assign(new ApiError(400, 'invalid', `${cust.name} is inactive — activate the customer first.`), { field: 'customerId' });
-    const same = await db.from('purchase_orders').select('id,po_no,customer_id,is_re_received').eq('customer_id', p.customerId);
-    if (same.error) throw fromDb(same.error, 'purchase order');
-    const prior = (same.data as { id: string; po_no: string; is_re_received: boolean }[]).find((x) => normCode(x.po_no) === normCode(p.poNo) && !x.is_re_received);
-    const ids = await db.rpc('next_id', { p_prefix: 'PO' });
-    if (ids.error) throw fromDb(ids.error, 'purchase order');
-    const poId = ids.data as string;
-    const ins = await db.from('purchase_orders').insert({
-      id: poId, po_no: p.poNo, customer_id: cust.id, customer_name: cust.name, po_date: p.poDate, due_date: p.dueDate, plant_no: p.plantNo || null,
-      source: 'manual', status: 'open', is_re_received: !!prior, re_received_from_id: prior?.id ?? null,
-      extra: { contact: p.contact.name || p.contact.phone || p.contact.email ? p.contact : null },
-    }).select('*');
-    if (ins.error) throw fromDb(ins.error, 'purchase order');
-    for (const [n, l] of p.lines.entries()) {
-      const lid = await db.rpc('next_id', { p_prefix: 'POI' });
-      if (lid.error) throw fromDb(lid.error, 'PO line');
-      const r = await db.from('po_items').insert({
-        id: lid.data as string, po_id: poId, line_no: (n + 1) * 10, item_code: l.itemCode, description: l.description || null, material: l.material || null,
-        qty: l.qty, unit: l.unit || 'Nos', value: l.price == null ? null : Math.round(l.price * l.qty * 100) / 100, delivery_date: l.deliveryDate ?? p.dueDate,
-        status: 'pending', extra: { price: l.price ?? 0, drawingRef: l.drawingRef, partialDispatch: false },
-      }).select('id');
-      if (r.error) throw fromDb(r.error, 'PO line');
+    const r = await db.rpc('create_purchase_order', { p: {
+      poNo: p.poNo, customerId: p.customerId, poDate: p.poDate || null, dueDate: p.dueDate, plantNo: p.plantNo, contact: p.contact, source: 'manual',
+      lines: p.lines.map((l) => ({ ...l, lineNo: l.lineNo ?? undefined })),
+    } });
+    if (r.error) {
+      const e = fromDb(r.error, 'purchase order');
+      const field = PO_FIELD[e.code.toUpperCase()] ?? (/customer/i.test(e.message) ? 'customerId' : /due date/i.test(e.message) ? 'dueDate' : /line|item|quantity/i.test(e.message) ? 'lines' : undefined);
+      throw Object.assign(e, { field });
     }
-    res.status(201).json((await loadPos(db, poId))[0]);
+    res.status(201).json((await loadPos(db, r.data as string))[0]);
   } catch (e) { next(e); }
 });
 
+const needVersion = (b: unknown) => {
+  const v = Number((b as { version?: unknown })?.version);
+  if (!Number.isInteger(v)) throw new ApiError(400, 'invalid', 'version is required (the one you loaded).');
+  return v;
+};
 saleOrderRoutes.put('/:id/contact', async (req, res, next) => {
   try {
     const { db } = ctx(req);
+    const version = needVersion(req.body);
     const c = parse(z.object({ name: blank, phone: blank, email: blank }), req.body);
+    if (c.phone && !/^[+]?[\d\s-]{10,15}$/.test(c.phone)) throw Object.assign(new ApiError(400, 'invalid', 'Enter a valid phone number (10 digits).'), { field: 'phone' });
+    if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) throw Object.assign(new ApiError(400, 'invalid', 'Enter a valid email address.'), { field: 'email' });
     const cur = ((await db.from('purchase_orders').select('*').eq('id', req.params.id)).data as PoRow[] | null)?.[0];
     if (!cur) throw new ApiError(404, 'not_found', 'Purchase order not found.');
-    const r = await db.from('purchase_orders').update({ extra: { ...(cur.extra ?? {}), contact: c } }).eq('id', cur.id).select('id');
+    const r = await db.from('purchase_orders').update({ extra: { ...(cur.extra ?? {}), contact: c }, version }).eq('id', cur.id).select('id');
     if (r.error) throw fromDb(r.error, 'purchase order');
     if (!r.data?.length) throw new ApiError(403, 'forbidden', 'You do not have permission to change purchase orders.');
     res.json((await loadPos(db, cur.id))[0]);
   } catch (e) { next(e); }
 });
 
+// First opening of a PO (detail screen): its pending lines stop showing as "New".
+saleOrderRoutes.post('/:id/viewed', async (req, res, next) => {
+  try {
+    const r = await ctx(req).db.rpc('mark_po_viewed', { p_po_id: req.params.id });
+    if (r.error) throw fromDb(r.error, 'purchase order');
+    res.status(204).end();
+  } catch (e) { next(e); }
+});
+
 // ── PO line actions ─────────────────────────────────────────────────────────────────────────────
+// Every action carries the line's version (as loaded); the database refuses it if someone changed the line meanwhile.
 export const poLineRoutes = Router();
 const rpc = async (db: Db, fn: string, args: Record<string, unknown>) => {
   const r = await db.rpc(fn, args);
   if (r.error) throw fromDb(r.error, 'PO line');
   return r.data;
 };
-const reason = (label: string) => z.object({ reason: z.string().trim().min(1, `Enter ${label}.`) });
+const optVersion = (b: unknown) => {
+  const v = (b as { version?: unknown })?.version;
+  if (v == null || v === '') return null;
+  if (!Number.isInteger(Number(v))) throw new ApiError(400, 'invalid', 'version must be the one you loaded.');
+  return Number(v);
+};
 
 // What the Accept window needs: FG free for this Product Code, the product's routing and BOM status.
 poLineRoutes.get('/:id/acceptance', async (req, res, next) => {
@@ -169,38 +199,74 @@ poLineRoutes.get('/:id/acceptance', async (req, res, next) => {
   } catch (e) { next(e); }
 });
 
+// Assembly check before acceptance (BR-ASM, SCN-005/006): free finished goods of each component and how many
+// assemblies they cover. Read-only: nothing is reserved until the order's components are built.
+const Component = z.object({ partNo: z.string().trim().min(1, 'Enter a component part number.'), qty: z.coerce.number().int('Component quantity must be a whole number.').positive('Component quantity must be more than 0.') });
+poLineRoutes.post('/:id/assembly-check', async (req, res, next) => {
+  try {
+    const { db } = ctx(req);
+    const a = parse(z.object({ components: z.array(Component).min(1, 'Add at least one component for the assembly.'), qty: z.coerce.number().positive().optional() }), req.body);
+    const it = ((await db.from('po_items').select('*').eq('id', req.params.id)).data as ItemRow[] | null)?.[0];
+    if (!it) throw new ApiError(404, 'not_found', 'PO line not found.');
+    const make = a.qty ?? Number(it.qty);
+    const [fg, prod] = await Promise.all([db.from('fg_stock_balance').select('code_norm,available'), db.from('products').select('code_norm,part_no,name')]);
+    if (fg.error) throw fromDb(fg.error, 'finished goods');
+    const free = new Map<string, number>();
+    for (const r of (fg.data as { code_norm: string; available: number }[])) free.set(r.code_norm, (free.get(r.code_norm) ?? 0) + Number(r.available ?? 0));
+    const names = new Map(((prod.data as { code_norm: string; name: string }[] | null) ?? []).map((p) => [p.code_norm, p.name]));
+    const rows = a.components.map((c) => {
+      const k = normCode(c.partNo); const f = free.get(k) ?? 0; const need = c.qty * make;
+      return { partNo: c.partNo, name: names.get(k) ?? null, known: names.has(k), perAssembly: c.qty, need, free: f, short: Math.max(0, need - f), covers: Math.floor(f / c.qty) };
+    });
+    const buildable = Math.min(make, ...rows.map((r) => r.covers));
+    res.json({ qty: make, buildable, full: buildable >= make, components: rows });
+  } catch (e) { next(e); }
+});
+
 const AcceptInput = z.object({
-  type: z.enum(['fg', 'inhouse', 'outsourced'], { message: 'Choose FG stock, in-house or outsourced.' }),
+  type: z.enum(['fg', 'inhouse', 'outsourced'], { message: 'Select In-house or Outsourced.' }),
   fgQty: z.coerce.number().min(0).optional().default(0),
-  stages: z.array(z.object({ stageId: blank, stageName: z.string().trim().min(1), type: z.enum(['inhouse', 'outsourced']).optional().default('inhouse'), vendorId: blank, qcAfter: z.boolean().optional().default(false), expectedReturn: optDate })).optional().default([]),
+  stages: z.array(z.object({ stageId: blank, stageName: z.string().trim().min(1, 'Enter a stage name.'), type: z.enum(['inhouse', 'outsourced']).optional().default('inhouse'), vendorId: blank, qcAfter: z.boolean().optional().default(false), expectedReturn: optDate })).optional().default([]),
   vendorId: blank, returnDate: optDate, rmSupply: z.enum(['', 'suru', 'vendor']).optional().default(''),
   express: z.boolean().optional().default(false),
-  components: z.array(z.object({ partNo: z.string().trim().min(1), qty: z.coerce.number().int().positive() })).optional().default([]),
-  fgOverrideReason: blank,
+  components: z.array(Component).optional().default([]),
+  fgOverrideReason: blank, criteria: blank,
+}).superRefine((a, k) => {
+  if (a.type === 'outsourced') {
+    if (!a.vendorId) k.addIssue({ code: 'custom', path: ['vendorId'], message: 'Select a vendor.' });
+    else if (!a.returnDate) k.addIssue({ code: 'custom', path: ['returnDate'], message: 'Enter expected return date.' });
+    else if (!a.rmSupply) k.addIssue({ code: 'custom', path: ['rmSupply'], message: 'Select whether Suru or the vendor supplies the raw material.' });
+  }
+  if (a.type === 'inhouse' && !a.stages.length && !a.components.length) k.addIssue({ code: 'custom', path: ['stages'], message: 'Select at least one manufacturing stage.' });
+  const nv = a.stages.find((s) => s.type === 'outsourced' && !s.vendorId);
+  if (nv) k.addIssue({ code: 'custom', path: ['stages'], message: `Select the vendor for outsourced stage ${nv.stageName}.` });
 });
+// Accept: the FG override reason (if any), the line and its order are saved together (accept_po_line_checked → accept_po_line).
 poLineRoutes.post('/:id/accept', async (req, res, next) => {
   try {
     const { db } = ctx(req);
+    const version = optVersion(req.body);
     const a = parse(AcceptInput, req.body);
-    if (a.fgOverrideReason) await rpc(db, 'set_fg_override', { p_po_item_id: req.params.id, p_reason: a.fgOverrideReason });
-    const orderId = await rpc(db, 'accept_po_line', {
-      p_po_item_id: req.params.id, p_type: a.type,
+    const orderId = await rpc(db, 'accept_po_line_checked', {
+      p_po_item_id: req.params.id, p_version: version, p_fg_override_reason: a.fgOverrideReason || null, p_type: a.type,
       p_stages: a.stages.map((s) => ({ stage_id: s.stageId || null, stage_name: s.stageName, type: s.type, vendor_id: s.vendorId || null, qc_after: s.qcAfter, expected_return: s.expectedReturn })),
       p_fg_qty: a.fgQty, p_vendor_id: a.vendorId || null, p_return_date: a.returnDate, p_rm_supply: a.rmSupply || null,
-      p_express: a.express, p_components: a.components, p_criteria: {},
+      p_express: a.express, p_components: a.components, p_criteria: a.criteria ? { notes: a.criteria } : {},
     });
     res.status(201).json({ orderId });
   } catch (e) { next(e); }
 });
-poLineRoutes.post('/:id/discuss', async (req, res, next) => {
-  try { await rpc(ctx(req).db, 'discuss_po_line', { p_po_item_id: req.params.id, p_note: parse(z.object({ note: z.string().trim().min(1, 'Enter what needs to be discussed with the customer.') }), req.body).note }); res.status(204).end(); } catch (e) { next(e); }
-});
-poLineRoutes.post('/:id/discard', async (req, res, next) => {
-  try { await rpc(ctx(req).db, 'discard_po_line', { p_po_item_id: req.params.id, p_reason: parse(reason('the reason for discarding'), req.body).reason }); res.status(204).end(); } catch (e) { next(e); }
-});
-poLineRoutes.post('/:id/restore', async (req, res, next) => {
-  try { await rpc(ctx(req).db, 'restore_po_line', { p_po_item_id: req.params.id }); res.status(204).end(); } catch (e) { next(e); }
-});
+const decide = (action: 'discuss' | 'discard' | 'restore', key: 'note' | 'reason' | null, message: string) => async (req: Request, res: Response, next: NextFunction) => {
+  try {
+    const version = optVersion(req.body);
+    const text = key ? parse(z.object({ [key]: z.preprocess((v) => v ?? '', z.string().trim().min(1, message)) }), req.body)[key] as string : null;
+    await rpc(ctx(req).db, 'decide_po_line', { p_po_item_id: req.params.id, p_version: version, p_action: action, p_text: text });
+    res.status(204).end();
+  } catch (e) { next(e); }
+};
+poLineRoutes.post('/:id/discuss', decide('discuss', 'note', 'Enter what needs to be discussed with the customer.'));
+poLineRoutes.post('/:id/discard', decide('discard', 'reason', 'Enter the reason for discarding.'));
+poLineRoutes.post('/:id/restore', decide('restore', null, ''));
 
 // Re-received PO: compare it line by line with the earlier copy of the same PO number (matched by Product Code).
 saleOrderRoutes.get('/:id/diff', async (req, res, next) => {
