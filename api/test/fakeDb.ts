@@ -418,7 +418,7 @@ export function makeFakeDb() {
           st.forEach((x: Row, i: number) => tables.order_stages.push({ id: `OST-${String(tables.order_stages.length + 1).padStart(5, '0')}`, order_id: oid, seq: i + 1, stage_id: x.stage_id ?? null, stage_name: x.stage_name,
             type: x.type ?? 'inhouse', vendor_id: x.vendor_id ?? null, vendor_name: x.vendor_id ? tables.suppliers.find((v) => v.id === x.vendor_id)?.name : null, status: 'Pending',
             qc_after: !!x.qc_after || x.type === 'outsourced', qc_status: null, qty_in: i === 0 ? mfg : 0, qty_good: 0, qty_rejected: 0, qty_rework: 0, started_at: null, finished_at: null,
-            sent_on: null, expected_return: x.expected_return ?? args.p_return_date ?? null, returned_on: null, notes: null }));
+            sent_on: null, expected_return: x.expected_return ?? args.p_return_date ?? null, returned_on: null, notes: null, assigned_staff_id: null, version: 1 }));
         }
         if (fgq > 0) fgMv(fgItemFor(it.item_code), 'allocate', fgq, oid, 'Reserved at PO acceptance');
         log(oid, null, 'accepted', `${it.item_code} × ${it.qty}`);
@@ -429,6 +429,39 @@ export function makeFakeDb() {
       const stage = (id: string) => tables.order_stages.find((x) => x.id === id);
       const planner = ['admin', 'prodmgr', 'ppc'].includes(me.role);
       const mineStage = (st: Row) => planner || (st.type === 'inhouse' && (me.stages ?? []).includes(st.stage_name));
+      // 023: version-checked stage actions + operator + planners' queue order. The wrapped 016 functions below apply the rules;
+      // every stage row the step changed gets a new version, as the database's version trigger does.
+      if (['start_stage_checked', 'complete_stage_checked', 'send_outsourced_checked', 'receive_outsourced_checked'].includes(name)) {
+        const st = stage(args.p_stage_id); if (!st) return refuse('NOT_FOUND', 'Stage not found.');
+        if (args.p_version != null && args.p_version !== (st.version ?? 1)) return err('stale_row: order_stages was changed by someone else', '40001');
+        let op: Row | undefined;
+        if (name === 'start_stage_checked' && args.p_operator_id && (args.p_operator_id !== me.id || me.role !== 'staff')) {
+          if (!planner) return refuse('NOT_ALLOWED', 'You can only record your own work.');
+          op = staff.find((x) => x.id === args.p_operator_id && x.active && x.role === 'staff');
+          if (!op) return refuse('BAD_OPERATOR', 'Select an operator from the production staff.');
+          if (!(op.stages ?? []).includes(st.stage_name) && staff.some((x) => x.active && x.role === 'staff' && (x.stages ?? []).includes(st.stage_name))) return refuse('BAD_OPERATOR', `${op.name} is not assigned to ${st.stage_name}.`);
+        }
+        const before = new Map(tables.order_stages.filter((x) => x.order_id === st.order_id).map((x) => [x.id, JSON.stringify(x)]));
+        const inner = name.replace('_checked', '');
+        const r = await rpc(inner, inner === 'start_stage' ? { p_stage_id: st.id } : inner === 'complete_stage'
+          ? { p_stage_id: st.id, p_good: args.p_good, p_rejected: args.p_rejected, p_rework: args.p_rework, p_reason: args.p_reason, p_notes: args.p_notes }
+          : inner === 'send_outsourced' ? { p_stage_id: st.id, p_challan_no: args.p_challan_no, p_expected_return: args.p_expected_return, p_notes: args.p_notes }
+            : { p_stage_id: st.id, p_qty: args.p_qty, p_return_challan: args.p_return_challan, p_notes: args.p_notes });
+        if (r.error) return r;
+        if (name === 'start_stage_checked') { st.assigned_staff_id = op?.id ?? (me.role === 'staff' ? me.id : null); if (op) log(st.order_id, st.stage_name, 'operator', op.name); }
+        tables.order_stages.filter((x) => before.has(x.id) && before.get(x.id) !== JSON.stringify(x)).forEach((x) => { x.version = (x.version ?? 1) + 1; });
+        return { data: null, error: null };
+      }
+      if (name === 'set_queue_priority') {
+        if (!planner) return refuse('NOT_ALLOWED', 'Only Admin, Production Manager or PPC can change the queue order.');
+        const ids: string[] = args.p_order_ids ?? [];
+        if (!ids.length) return refuse('INVALID', 'Nothing to order.');
+        if (new Set(ids).size !== ids.length) return refuse('INVALID', 'An order is listed twice.');
+        if (ids.some((i) => !order(i))) return refuse('NOT_FOUND', 'One of these orders no longer exists. Reload the queue.');
+        tables.orders.forEach((o) => { const at = ids.indexOf(o.id); if (at < 0 && o.extra?.queue_rank != null) { const { queue_rank: _q, ...rest } = o.extra; o.extra = rest; o.version += 1; } else if (at >= 0 && o.extra?.queue_rank !== at + 1) { o.extra = { ...o.extra, queue_rank: at + 1 }; o.version += 1; } });
+        log(null, 'Production queue', 'queue_reordered', ids.slice(0, 5).join(', '));
+        return { data: null, error: null };
+      }
       if (name === 'start_production') {
         const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
         if (!planner && !can(me, 'prodqueue')) return refuse('NOT_ALLOWED', 'Only production roles can start production.');
@@ -470,8 +503,12 @@ export function makeFakeDb() {
       }
       if (name === 'send_outsourced' || name === 'receive_outsourced') {
         const st = stage(args.p_stage_id); if (!st) return refuse('NOT_FOUND', 'Stage not found.');
-        if (!planner) return refuse('NOT_ALLOWED', 'Only planners can do this.');
+        if (name === 'send_outsourced' && !planner && !can(me, 'procurement')) return refuse('NOT_ALLOWED', 'Only planners or procurement can send work to a vendor.');
+        if (name === 'receive_outsourced' && !planner && !can(me, 'inward')) return refuse('NOT_ALLOWED', 'Only stores / inward or planners can receive vendor returns.');
         if (name === 'send_outsourced') {
+          if (!String(args.p_challan_no ?? '').trim()) return refuse('NO_CHALLAN', 'Enter the job-work challan number sent with the material.');
+          if (!(args.p_expected_return ?? st.expected_return)) return refuse('NO_RETURN_DATE', 'Enter the expected return date.');
+          if (order(st.order_id)!.status === 'on_hold') return refuse('ON_HOLD', 'The order is on hold. PPC must resume it first.');
           if (st.status !== 'Pending') return refuse('BAD_STATE', 'This stage is already sent.');
           if (tables.order_stages.some((x) => x.order_id === st.order_id && x.seq < st.seq && (!['Completed', 'Skipped'].includes(x.status) || x.qc_status === 'awaiting'))) return refuse('PREVIOUS_STAGE_OPEN', 'Finish the earlier stages (and their QC) first.');
           Object.assign(st, { status: 'In Progress', sent_on: '2026-12-10', challan_no: args.p_challan_no, expected_return: args.p_expected_return ?? st.expected_return });
@@ -740,6 +777,11 @@ export function makeFakeDb() {
             const onh = ms.filter((m) => !['allocate', 'deallocate'].includes(m.type)).reduce((n, m) => n + Number(m.qty), 0);
             const al = ms.filter((m) => ['allocate', 'deallocate'].includes(m.type)).reduce((n, m) => n + Number(m.qty), 0);
             return { fg_item_id: x.id, part_no: x.part_no, code_norm: normCode(x.part_no), name: x.name, uom: x.uom, min_qty: x.min_qty, on_hand: onh, allocated: al, available: onh - al };
+          }),
+          order_progress: () => tables.orders.map((o) => {
+            const st = tables.order_stages.filter((x) => x.order_id === o.id).sort((a, b) => a.seq - b.seq);
+            return { order_id: o.id, status: o.status, qty: o.qty, stages_total: st.length, stages_done: st.filter((x) => ['Completed', 'Skipped'].includes(x.status)).length,
+              current_stage: st.find((x) => ['Pending', 'In Progress'].includes(x.status))?.stage_name ?? null, awaiting_qc: st.some((x) => x.qc_status === 'awaiting') };
           }),
           rm_lot_balance: () => tables.rm_lots.map((l) => ({ rm_lot_id: l.id, rm_stock_id: l.rm_stock_id, heat_no: l.heat_no, status: l.status, unit: l.unit, on_hand: sum((m) => m.rm_lot_id === l.id) })),
         };

@@ -3,6 +3,119 @@
 Running log of the React + Node rebuild: what was built each day, choices made on Damini's behalf, and open questions.
 Newest entry first.
 
+## For 15 Dec — start here
+
+Every scheduled day (9–14 Dec) is on `main`, tested, and its database changes are live on Supabase (migrations up to 024).
+Sign in with the demo PINs. Suggested first try for each day:
+
+| Day | Module | Try this first |
+| --- | --- | --- |
+| 9 Dec | Login, menu by role, Customer master | Sign in as Admin, add a customer with a wrong GST number (refused with the original message), then a correct one. Sign in as Demo Staff 3: the menu shows only Home and Production. |
+| 10 Dec | Database business functions + first pass of every screen | Accept a PO line in-house and take it all the way: stages → QC → final inspection → dispatch → freeze. Each step is one all-or-nothing database step. |
+| 11 Dec | Admin masters | As Purchase, try to add a vendor (refused, Admin only) and edit one with bank details. In Operation Master rename "Cutting": Demo Staff 3 still sees Cutting work. |
+| 12 Dec | Product data | Add a product without a drawing (refused), then with one: it appears in the Drawing register. Edit a BOM as Production Manager (read-only) and as Admin (new revision, history kept). |
+| 13 Dec | Sale Orders | Add a PO by hand with a PO number that already exists, written differently ("45-00001" vs "4500001"): refused. Discard a line and Undo it. Accept a line as an assembly and press "Check component stock". |
+| 14 Dec | Production | As Admin open the Production queue: move an order up, press Start (you must pick the operator). Then sign in as Demo Staff 3 in another browser: they see only Cutting work in your order and start it without picking anyone. On the dashboard, click the highlight buttons (At risk, On hold, Waiting on RM, Vendor late, Waiting for QC). |
+
+**Every open question from the week, in one list**
+1. **Plan sheet, 10 Dec row** still says Blocked. Its functions (migration 016) are live and every later day runs on them: please change it to Done when you have checked (13 Dec).
+2. **No production without a BOM?** BR-BOM-006 / TC-BOM-002 say planning needs a BOM; today an order with no BOM can start and is marked "record RM by hand" (10 Dec, 12 Dec).
+3. **Dispatch documents:** should confirming a dispatch need the uploaded documents (TC-DSP-003), or only freezing it, as today (10 Dec)?
+4. **Rework and raw material (BR-RWK-004):** should a rework order issue raw material from the BOM like a new order? Today it uses none (10 Dec).
+5. **BR-MFG-017** (stage-level quantity override after "Start partial") is still an unconfirmed assumption and is not built. Keep it out (10 Dec, 14 Dec)?
+6. **Purchase adding vendors:** BR-PROC-004 says Admin only, so Purchase can edit but not add. Is that right (11 Dec)?
+7. **Staff Master:** do you want "edit stages / change role" for an existing person? The original has none. Today you add a new person instead (11 Dec).
+8. **Logo upload** on Organization Profile is still waiting, as agreed (11 Dec).
+9. **BOM editing by Production Manager:** BR-BOM-001 says Admin / PPC only, so Production Manager can't. Is that right (12 Dec)?
+10. **No PPC person in the live database yet.** Until one is added, only Admin can edit BOMs (12 Dec).
+11. **PO numbers:** unique across all customers (today) or only per customer (13 Dec)?
+12. **Undo an accepted PO line from the inbox?** Today you cancel the order from the order window instead (13 Dec).
+13. **Operator when a planner starts a stage** (14 Dec): picking the operator is required whenever production staff exist. OK, or should it be optional?
+14. **Orders waiting on raw material are left out of the Production queue** (BR-MFG-016, SCN-036). They show on the dashboard. Your v39 file showed them in the queue with Start greyed out. Which do you want (14 Dec)?
+15. **Skipping a stage with a reason** (original "Reason for skipping") is not rebuilt, because BR-WF-001 says stages can't be bypassed and the database refuses it. Do you still need it, e.g. Admin-only with a reason (14 Dec)?
+16. **Produce+** (planning more than the PO quantity from the queue) is not rebuilt. Extra pieces go into finished goods with a reason, as decided on 10 Dec. Needed (14 Dec)?
+17. **Assembly components grouped in the queue** (original: one row per assembly with its parts) is not rebuilt. Each component order is its own row. Needed (14 Dec)?
+18. **Only one production staff member on live** (Demo Staff 3: Cutting, CNC machining). Add real shop-floor staff and their stages before UAT (14 Dec).
+
+## 14 Dec 2026 — Production (dashboard and queue), second pass
+
+**Where it started:** both screens were built on 10 Dec. Today was a second pass against the original ERP (renderOrders,
+renderProdQueue, openStage / subStage), the business rules and the build rules.
+
+**What works now**
+- **Production queue, per stage.** Filter buttons for each stage, with counts. Production staff see only their own stages.
+  Planners (Admin, Production Manager, PPC) see every stage, with up / down arrows to set the order the shop floor works in. The order is
+  saved and everyone sees it. New orders slot in by express first, then due date, as in the original. Express rows are highlighted.
+  Due dates are coloured: late is red, within 14 days amber.
+- **Held orders stay in the queue** with their reason, and a planner can Resume them right there (as the original). Production staff see
+  "PPC must resume it".
+- **Orders waiting on raw material are not in the queue** until procurement confirms the RM (BR-MFG-016, SCN-036). They are on the
+  dashboard's "Partial / Waiting on RM" tab.
+- **Operator.** When production staff start a stage, they are its operator. When a planner starts it, they pick the operator from the staff
+  assigned to that stage, or from all production staff if nobody is assigned to it (as the original). The operator shows on the queue
+  row, the order's stages and the activity log.
+- **Two people at once.** Every start, complete, send and receive carries the version the person loaded. If someone else moved the stage on
+  meanwhile, the save is refused with "Someone else changed this stage at the same time. Reload and make your change again." The window
+  stays open so the message can be read; closing it reloads the list. The queue no longer refreshes in the background while a window is
+  open, so the row can't vanish under the person typing.
+- **Forms mark the field in error:** good quantity when the numbers don't add up, reason when there are rejected pieces, challan number,
+  return date, quantity received back, operator.
+- **Production dashboard:**
+  - **Progress bar per order**: stages done out of total, from the database.
+  - **"Next action" column** (BR-WF-003, BR-DB-002): what holds the order up, who must act, and what to do next. For example
+    "Waiting for QC after CNC machining · QC · Inspect CNC machining", "Vendor late: … was due back … · Procurement · Chase the vendor",
+    "On hold: … · PPC · Resume the order".
+  - **"At risk"** uses the original rule: 3 days or less left and under 80 % done, or 1 day or less and not finished.
+  - **Days at the current stage.**
+  - **Highlight buttons** (BR-DB-003/004): At risk, On hold, Waiting on RM, Vendor late, Waiting for QC / rework, each with its count.
+    Click one to see exactly those orders.
+  - The order window shows the same "Blocked / Next" line.
+- **Send to vendor** is now offered to Procurement too, and **Receive back** to stores / inward, if they can open the screen. The database
+  already allowed them. Production staff can do neither.
+- Database: migrations 023 and 024 applied to Supabase (add / replace only). 024 fixes a gap found by today's own tests: a planner could
+  name themselves as operator. Details in `docs/database.md` → "Production, second pass".
+
+**Tests:**
+- Database: 20/20 PASS on live (`012_production_2_checks.sql`).
+- API: 209/209. New `production.test.ts`, 11 tests: happy path, every validation, refused roles, stale 409, dashboard and queue. The old
+  stage tests moved into it from `orders.test.ts`. `qc.test.ts` and `jobwork.test.ts` now send the version.
+- Browser: 229/229 across all 16 browser tests. `test_production.py` was rewritten: 29/29, zero console errors besides the 1 refusal it
+  causes on purpose (the stale save). `test_qc.py` now picks the operator.
+- Typecheck: clean.
+- Security check: nothing new beyond the usual "callable by signed-in users" note on today's 5 functions (they check roles inside). The
+  internal helper can't be called directly.
+
+**Scenario workbooks for this module**
+| Scenario | Covered by |
+| --- | --- |
+| SCN-002 new single part in-house (stages) | API PR1, database S3–S6 / P2, browser PQ7–PQ14 |
+| SCN-003 / TC-MFG-005 RM shortage at start | API OR3 (refused, then Hold / Partial / Override), database 008 A6/A12–A22; the choice window from the order window (10 Dec) |
+| SCN-004 outsourced stage, vendor return, QC | API PR2/PR4, database P3–P6 |
+| SCN-014 / TC-ALT-002 vendor delay | API PD2 ("Vendor late" next action), dashboard highlight; no e-mail / SMS alert yet |
+| SCN-020 / TC-PO-005 / TC-PO-006 hold with reason, progress blocked | API OR4/PR6, browser PD3–PD5, PQ1 |
+| TC-WF-003 resume returns to the same state | API OR4, browser PQ1 (resume from the queue) |
+| TC-WF-001 skip a workflow step | API PR2 (`previous_stage_open`), database 008 |
+| SCN-036 linked "waiting on RM" order not in the queue | API PD3 |
+| SCN-033 / 034 / 035 Hold / Start partial / Override | API OR3, database 008 (unchanged today) |
+| TC-PO-004 production before acceptance | Orders exist only after acceptance; the queue lists only accepted orders (API PQ1) |
+| BR-WF-003, BR-DB-002/003/004 blocking reason, highlights, drill-down | API PD1/PD2/PR6, browser PD1/PD2/PD5/PD6 |
+| TC-MFG-004 / SCN-015 surplus | Not on these screens: a stage can't report more than came in (API PR2); extra pieces go to FG with a reason (10 Dec) |
+| TC-MFG-001 / TC-MFG-002 process order with / without routing | PO acceptance (13 Dec tests) |
+
+**Choices made on your behalf**
+1. **The queue is per stage**, as today's brief says, not the original's "release to production" list. Starting the first stage issues
+   the raw material: same rule as the original's Start, done in the database.
+2. **Waiting-on-RM orders are left out of the queue** (BR-MFG-016 and SCN-036), unlike your v39 file. See question 14.
+3. **Up / down arrows instead of drag-and-drop** for the queue order. It's the same idea and also works on a tablet. Only planners can do it,
+   as the original.
+4. **Operator is required when a planner starts a stage** and production staff exist. If there are no production staff at all, the stage is
+   recorded under the planner.
+5. **"Vendor late"** means the expected return date has passed and the work isn't back.
+6. **Stage skipping** and **Produce+** are not rebuilt (questions 15–16).
+7. Every stage action now needs the version the person loaded; anything calling the old way is refused with a plain message.
+
+**Questions for you:** 13–18 in the list above.
+
 ## 13 Dec 2026 — Sale Orders (PO inbox), second pass
 
 **Where it started:** the PO inbox, Add PO and Accept screens were built on 10 Dec. Today was a second pass against the original

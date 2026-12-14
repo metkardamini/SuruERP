@@ -342,3 +342,24 @@ The PO inbox steps that touch several rows now each run as one database function
 | `_po_line_version`, `po_duplicate_of` | internal only (022) | Helpers for the functions above; signed-in users cannot call them directly. |
 
 Checks: `supabase/tests/011_sale_orders_2_checks.sql`, 29 checks, all PASS on live 13 Dec 2026.
+
+## Production, second pass (migrations 023, 024 — 14 Dec 2026)
+
+Pure add / replace (no `DROP`, no data removed); applied to Supabase on 14 Dec. The 016 stage functions (`start_stage`,
+`complete_stage`, `send_outsourced`, `receive_outsourced`) are unchanged and still apply every State Transition Matrix rule;
+the new ones wrap them so the screens can't overwrite each other.
+
+| Function | Who | What it does |
+| --- | --- | --- |
+| `start_stage_checked(stage, version, operator)` | Staff assigned to the stage, or planners | Refused with 40001 if the stage changed since the user loaded it (`version`). Records the **operator** in `order_stages.assigned_staff_id`: production staff are their own operator (naming someone else is `NOT_ALLOWED`); a planner may name an active production staff member, who must be assigned to that stage when anyone is (`BAD_OPERATOR`; original "Select operator…" pool). The operator is logged. 024 closed a gap where a planner could name themselves. |
+| `complete_stage_checked(stage, version, good, rejected, rework, reason, notes)` | Staff assigned to the stage, or planners | Version check + `complete_stage`. |
+| `send_outsourced_checked(stage, version, challan, expected return, notes)` | Planners, procurement | Version check + `send_outsourced`. |
+| `receive_outsourced_checked(stage, version, qty, return challan, notes)` | Planners, stores / inward | Version check + `receive_outsourced`. |
+| `set_queue_priority(order ids)` | **Planners only** (Admin, Production Manager, PPC) | The planners' own order of the production queue (original drag-to-reorder), stored as `orders.extra.queue_rank`. Orders left out lose their place; the API slots new orders in by express, then due date. Refuses a repeated or unknown order. |
+| `_stage_version` | internal only | Helper; signed-in users cannot call it. |
+
+Dashboard progress comes from the `order_progress` view (stages done / total). Blocking reason, who must act and next action
+(BR-WF-003, BR-DB-002), "at risk" (original `isOrderAtRisk`) and days at the current stage are worked out by the API from the
+order and its stages — no new tables.
+
+Checks: `supabase/tests/012_production_2_checks.sql`, 20 checks, all PASS on live 14 Dec 2026.

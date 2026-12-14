@@ -15,7 +15,8 @@ beforeEach(() => { fake = makeFakeDb(); setDbFactory(fake.factory); });
 async function waitingForQc() {
   await request(app).post('/api/po-lines/POI-0002/accept').set(admin).send({ type: 'inhouse', stages: [{ stageName: 'Cutting' }, { stageName: 'CNC machining', qcAfter: true }] });
   const o = (await request(app).get('/api/orders').set(admin)).body[0];
-  for (const s of o.stages) { await request(app).post(`/api/order-stages/${s.id}/start`).set(admin); await request(app).post(`/api/order-stages/${s.id}/complete`).set(admin).send({ good: 5 }); }
+  const v = (id: string) => fake.tables.order_stages.find((x) => x.id === id)!.version;
+  for (const s of o.stages) { await request(app).post(`/api/order-stages/${s.id}/start`).set(admin).send({ version: v(s.id) }); await request(app).post(`/api/order-stages/${s.id}/complete`).set(admin).send({ good: 5, version: v(s.id) }); }
   return o;
 }
 

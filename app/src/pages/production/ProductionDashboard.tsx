@@ -17,7 +17,16 @@ const inTrack = (o: Order, t: Track) => {
 };
 const statusFilter = (o: Order, f: string) => !f || (f === 'pending' ? o.status === 'accepted' : f === 'inprogress' ? ['in_production', 'awaiting_final_qc'].includes(o.status)
   : f === 'ready' ? o.status === 'ready_for_dispatch' : f === 'dispatched' ? ['dispatched', 'partially_dispatched', 'closed'].includes(o.status)
-    : f === 'delayed' ? !!o.dueDate && new Date(o.dueDate) < new Date() && ACTIVE.includes(o.status) : true);
+    : f === 'delayed' ? o.atRisk : true);
+// BR-DB-003 highlights; clicking one narrows the table to those orders (BR-DB-004 drill-down).
+type Flag = 'risk' | 'hold' | 'rm' | 'vendor' | 'qc';
+const FLAGS: { k: Flag; label: string; test: (o: Order) => boolean; tone: string }[] = [
+  { k: 'risk', label: 'At risk', test: (o) => o.atRisk, tone: '#A32D2D' },
+  { k: 'hold', label: 'On hold', test: (o) => o.status === 'on_hold', tone: '#791F1F' },
+  { k: 'rm', label: 'Waiting on RM', test: (o) => ACTIVE.includes(o.status) && (o.waitingOnRm || o.status === 'awaiting_rm'), tone: '#854F0B' },
+  { k: 'vendor', label: 'Vendor late', test: (o) => !!o.blocker?.reason.startsWith('Vendor late'), tone: '#854F0B' },
+  { k: 'qc', label: 'Waiting for QC / rework', test: (o) => !!o.blocker && o.blocker.role.startsWith('QC'), tone: '#534AB7' },
+];
 
 // Production / Order dashboard — tracks, search and filters, one row per order (same layout as the original).
 export function ProductionDashboard() {
@@ -25,12 +34,14 @@ export function ProductionDashboard() {
   const [track, setTrack] = useState<Track>('inhouse');
   const [q, setQ] = useState(''); const [stageF, setStageF] = useState(''); const [statusF, setStatusF] = useState('');
   const [openId, setOpenId] = useState<string | null>(null);
+  const [flag, setFlag] = useState<Flag | null>(null);
   const all = list.data ?? [];
   const ql = q.trim().toLowerCase();
-  const rows = all.filter((o) => inTrack(o, track) && statusFilter(o, statusF) && (!stageF || o.current?.name === stageF)
+  const flagTest = FLAGS.find((f) => f.k === flag)?.test;
+  const rows = all.filter((o) => (flagTest ? flagTest(o) : inTrack(o, track)) && statusFilter(o, statusF) && (!stageF || o.current?.name === stageF)
     && (!ql || [o.id, o.itemCode, o.description, o.customer, o.poNo, o.vendor ?? '', ...o.stages.map((s) => s.vendor ?? '')].some((x) => x.toLowerCase().includes(ql))));
   const stageNames = [...new Set(all.flatMap((o) => (o.current ? [o.current.name] : [])))].sort();
-  const pill = (t: Track, label: React.ReactNode) => <button className={'ord-pill' + (track === t ? ' on' : '')} onClick={() => setTrack(t)}>{label} ({all.filter((o) => inTrack(o, t)).length})</button>;
+  const pill = (t: Track, label: React.ReactNode) => <button className={'ord-pill' + (track === t && !flag ? ' on' : '')} onClick={() => { setTrack(t); setFlag(null); }}>{label} ({all.filter((o) => inTrack(o, t)).length})</button>;
   const sel = { padding: '8px 10px', border: '1px solid #D8D8D8', borderRadius: 6, fontSize: 12, fontFamily: 'inherit', minWidth: 150 } as const;
   return (
     <div>
@@ -42,6 +53,13 @@ export function ProductionDashboard() {
           {pill('inhouse', 'In-house')}{pill('outsourced', 'Outsourced')}{pill('partial', 'Partial / Waiting on RM')}{pill('rework', <><i className="ti ti-flask" /> Rework</>)}{pill('ready', 'Dispatch Ready')}
         </div>
       </div>
+      <div aria-label="Highlights" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 14 }}>
+        {FLAGS.map((f) => { const n = all.filter(f.test).length; return (
+          <button key={f.k} className="btn sm" aria-pressed={flag === f.k} onClick={() => setFlag(flag === f.k ? null : f.k)}
+            style={{ borderColor: flag === f.k ? f.tone : undefined, background: flag === f.k ? '#FFF8F0' : undefined, opacity: n ? 1 : 0.55 }}>
+            <span style={{ fontWeight: 700, color: n ? f.tone : '#888' }}>{n}</span>&nbsp;{f.label}</button>); })}
+        {flag && <span style={{ fontSize: 11, color: '#888', alignSelf: 'center' }}>Showing every order that is {FLAGS.find((f) => f.k === flag)!.label.toLowerCase()} — click again to go back to the tabs.</span>}
+      </div>
       <div className="panel" style={{ padding: '14px 16px', marginBottom: 14 }}>
         <div style={{ fontSize: 10, fontWeight: 700, textTransform: 'uppercase', letterSpacing: '.04em', color: '#888', marginBottom: 8 }}>Search orders</div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'flex-end', flexWrap: 'wrap' }}>
@@ -50,31 +68,35 @@ export function ProductionDashboard() {
             <select aria-label="Stage filter" style={sel} value={stageF} onChange={(e) => setStageF(e.target.value)}><option value="">All Stages</option>{stageNames.map((n) => <option key={n}>{n}</option>)}</select></div>
           <div><div style={{ fontSize: 9, fontWeight: 700, textTransform: 'uppercase', color: '#888', marginBottom: 4 }}>Status</div>
             <select aria-label="Status filter" style={sel} value={statusF} onChange={(e) => setStatusF(e.target.value)}>
-              <option value="">All Statuses</option><option value="pending">Pending</option><option value="inprogress">In progress</option><option value="ready">Ready to dispatch</option><option value="dispatched">Dispatched</option><option value="delayed">Delayed</option>
+              <option value="">All Statuses</option><option value="pending">Pending</option><option value="inprogress">In progress</option><option value="ready">Ready to dispatch</option><option value="dispatched">Dispatched</option><option value="delayed">Delayed / at risk</option>
             </select></div>
           <button className="btn sm" onClick={() => { setQ(''); setStageF(''); setStatusF(''); }}><i className="ti ti-filter-off" /> Clear</button>
         </div>
       </div>
       {list.error && <div className="serr show" role="alert">{(list.error as Error).message}</div>}
       <div className="panel" style={{ overflowX: 'auto' }}>
-        <table className="tbl" id="orders-table" style={{ minWidth: 980 }}>
-          <thead><tr><th>Order ID &amp; Contact</th><th>Item code</th><th>Description</th><th>Type</th><th>Current stage</th><th>Owner / Vendor</th><th>Qty bifurcation</th><th>Status</th></tr></thead>
+        <table className="tbl" id="orders-table" style={{ minWidth: 1120 }}>
+          <thead><tr><th>Order ID &amp; Contact</th><th>Item code</th><th>Description</th><th>Type</th><th>Current stage &amp; progress</th><th>Owner / Vendor</th><th>Qty bifurcation</th><th>Status</th><th>Next action</th></tr></thead>
           <tbody>
-            {list.isLoading && <tr><td colSpan={8} className="empty">Loading…</td></tr>}
-            {!list.isLoading && !rows.length && <tr><td colSpan={8} className="empty">{all.length ? 'No orders in this view.' : 'No orders yet. Accept PO items to create orders.'}</td></tr>}
+            {list.isLoading && <tr><td colSpan={9} className="empty">Loading…</td></tr>}
+            {!list.isLoading && !rows.length && <tr><td colSpan={9} className="empty">{all.length ? 'No orders in this view.' : 'No orders yet. Accept PO items to create orders.'}</td></tr>}
             {rows.map((o) => {
-              const late = !!o.dueDate && new Date(o.dueDate) < new Date() && ACTIVE.includes(o.status);
+              const late = o.atRisk;
               return (
                 <tr key={o.id} style={{ cursor: 'pointer' }} onClick={() => setOpenId(o.id)}>
                   <td><div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>{o.id}{o.express && <span className="badge" style={{ marginLeft: 6, background: '#FCEBEB', color: '#A32D2D', fontSize: 9.5 }}>Express</span>}</div>
-                    <div style={{ fontSize: 11, color: '#888' }}>{o.customer} · PO {o.poNo}</div><div style={{ fontSize: 10.5, color: late ? '#A32D2D' : '#888' }}>Due {fmtD(o.deliveryDate ?? o.dueDate)}{late ? ' · delayed' : ''}</div></td>
+                    <div style={{ fontSize: 11, color: '#888' }}>{o.customer} · PO {o.poNo}</div><div style={{ fontSize: 10.5, color: late ? '#A32D2D' : '#888' }}>Due {fmtD(o.deliveryDate ?? o.dueDate)}{late ? ' · at risk' : ''}</div></td>
                   <td className="mono" style={{ fontSize: 11.5, fontWeight: 700 }}>{o.itemCode}</td>
                   <td style={{ fontSize: 12 }}>{o.description}</td>
                   <td><span className="badge" style={{ fontSize: 10, ...(o.mfgType === 'outsourced' ? { background: '#FFF3E0', color: '#854F0B' } : o.mfgType === 'fg' ? { background: '#EAF3DE', color: '#27500A' } : { background: '#E1F5EE', color: '#0F6E56' }) }}>{o.mfgType === 'outsourced' ? 'Outsourced' : o.mfgType === 'fg' ? 'From FG' : o.partType === 'assembly' ? 'Assembly' : 'In-house'}</span></td>
-                  <td style={{ fontSize: 12 }}>{o.current ? <><div style={{ fontWeight: 600 }}>{o.current.seq}/{o.stages.length} · {o.current.name}</div><div style={{ fontSize: 10.5, color: '#888' }}>{stageState(o.current)}</div></> : '—'}</td>
+                  <td style={{ fontSize: 12, minWidth: 150 }}>{o.current ? <><div style={{ fontWeight: 600 }}>{o.current.seq}/{o.stages.length} · {o.current.name}</div><div style={{ fontSize: 10.5, color: '#888' }}>{stageState(o.current)}{o.daysInStage ? ` · ${o.daysInStage}d` : ''}</div></> : o.stages.length ? 'All stages done' : '—'}
+                    {o.progress.total > 0 && <div title={`${o.progress.done} of ${o.progress.total} stages done`} aria-label={`Progress ${o.progress.done} of ${o.progress.total}`} style={{ marginTop: 4, height: 5, borderRadius: 3, background: '#EDEDF0', overflow: 'hidden' }}><div style={{ width: `${o.progress.pct}%`, height: '100%', background: o.progress.pct === 100 ? '#639922' : 'var(--accent)' }} /></div>}</td>
                   <td style={{ fontSize: 12 }}>{o.current?.vendor ?? o.vendor ?? (o.current?.type === 'inhouse' ? 'Shop floor' : '—')}</td>
-                  <td style={{ fontSize: 11.5 }}><div>Total {o.qty} {o.unit}</div>{o.fgQty > 0 && <div style={{ color: '#27500A' }}>FG {o.fgQty}</div>}{o.mfgQty > 0 && <div>Make {o.mfgQty}</div>}{o.qtyDispatched > 0 && <div style={{ color: '#888' }}>Sent {o.qtyDispatched}</div>}</td>
+                  <td style={{ fontSize: 11.5 }}><div>Total {o.qty} {o.unit}</div>{o.fgQty > 0 && <div style={{ color: '#27500A' }}>FG {o.fgQty}</div>}{o.mfgQty > 0 && (o.waitingOnRm ? <div style={{ color: '#A32D2D' }}>Waiting {o.mfgQty}</div> : <div>{o.mfgType === 'outsourced' ? 'Out' : 'Make'} {o.mfgQty}</div>)}{o.qtyDispatched > 0 && <div style={{ color: '#888' }}>Sent {o.qtyDispatched}</div>}</td>
                   <td><span className="badge" style={{ ...STATUS_STYLE[o.status], fontSize: 10 }}>{STATUS_LABEL[o.status] ?? o.status}</span>{o.rmShort.length > 0 && !o.rmIssued && <div style={{ fontSize: 10, color: '#A32D2D', marginTop: 3 }}>RM short</div>}{o.pendingRework > 0 && <div style={{ fontSize: 10, color: '#854F0B', marginTop: 3 }}>Rework {o.pendingRework}</div>}</td>
+                  <td style={{ fontSize: 11, minWidth: 170 }}>{o.blocker && ACTIVE.includes(o.status) ? <div className="next-action">
+                    <div style={{ fontWeight: 600, color: o.blocker.blocked ? '#A32D2D' : '#1C1C1E' }}>{o.blocker.blocked && <i className="ti ti-alert-triangle" />} {o.blocker.reason}</div>
+                    <div style={{ color: '#888' }}>{o.blocker.role} · {o.blocker.next}</div></div> : '—'}</td>
                 </tr>
               );
             })}
@@ -112,6 +134,8 @@ export function OrderWindow({ id, onClose }: { id: string; onClose: () => void }
               <div className="tile" style={{ padding: '10px 12px' }}><div className="tl" style={{ fontSize: 9 }}>Due</div><div style={{ fontSize: 13, fontWeight: 700, marginTop: 4 }}>{fmtD(o.deliveryDate ?? o.dueDate)}{o.express ? ' · Express' : ''}</div></div>
               <div className="tile" style={{ padding: '10px 12px' }}><div className="tl" style={{ fontSize: 9 }}>Batch</div><div className="mono" style={{ fontSize: 12, fontWeight: 700, marginTop: 4 }}>{o.batchId ?? '—'}</div></div>
             </div>
+            {o.blocker && ACTIVE.includes(o.status) && o.status !== 'on_hold' && <div role="note" style={{ background: o.blocker.blocked ? '#FCEBEB' : '#F2F8EC', borderRadius: 8, padding: '8px 12px', fontSize: 12, marginBottom: 10 }}>
+              <strong>{o.blocker.blocked ? 'Blocked' : 'Next'}:</strong> {o.blocker.reason} · <strong>Who:</strong> {o.blocker.role} · <strong>Next action:</strong> {o.blocker.next}</div>}
             {o.status === 'on_hold' && <div style={{ background: '#FCEBEB', borderRadius: 8, padding: '8px 12px', fontSize: 12, marginBottom: 10 }}><i className="ti ti-player-pause" /> On hold: {o.holdReason}</div>}
             {o.waitingOnRm && <div style={{ background: '#FFF3E0', borderRadius: 8, padding: '8px 12px', fontSize: 12, marginBottom: 10 }}>Waiting on raw material{o.linkedFrom ? ` — the balance of ${o.linkedFrom}` : ''}. Procurement confirms the RM before it can start.</div>}
             {o.rmShort.length > 0 && !o.rmIssued && <div style={{ background: '#FFF3E0', borderRadius: 8, padding: '8px 12px', fontSize: 12, marginBottom: 10 }}>RM check at acceptance: supports {o.rmSupported} of {o.mfgQty} — short {o.rmShort.map((x) => `${x.short} ${x.unit} of ${x.label}`).join(', ')}.</div>}
@@ -123,7 +147,7 @@ export function OrderWindow({ id, onClose }: { id: string; onClose: () => void }
                 <span style={{ width: 24, height: 24, borderRadius: 6, background: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 11, fontWeight: 700, color: '#888' }}>{s.seq}</span>
                 <div style={{ flex: 1 }}>
                   <div style={{ fontSize: 13, fontWeight: 600 }}>{s.name} {s.type === 'outsourced' && <span className="badge" style={{ fontSize: 9.5, background: '#FFF3E0', color: '#854F0B' }}>{s.vendor ?? 'Vendor'}</span>}{s.qcAfter && <span style={{ fontSize: 10, color: '#534AB7', marginLeft: 6 }}>QC after</span>}</div>
-                  <div style={{ fontSize: 11, color: '#888' }}>{stageState(s)} · in {s.qtyIn}{s.status === 'Completed' ? ` · good ${s.qtyGood}${s.qtyRejected ? ` · rejected ${s.qtyRejected}` : ''}${s.qtyRework ? ` · rework ${s.qtyRework}` : ''}` : ''}{s.challanNo ? ` · challan ${s.challanNo}` : ''}{s.finishedAt ? ` · done ${fmtDT(s.finishedAt)}` : s.startedAt ? ` · started ${fmtDT(s.startedAt)}` : ''}</div>
+                  <div style={{ fontSize: 11, color: '#888' }}>{stageState(s)} · in {s.qtyIn}{s.status === 'Completed' ? ` · good ${s.qtyGood}${s.qtyRejected ? ` · rejected ${s.qtyRejected}` : ''}${s.qtyRework ? ` · rework ${s.qtyRework}` : ''}` : ''}{s.operator ? ` · operator ${s.operator}` : ''}{s.challanNo ? ` · challan ${s.challanNo}` : ''}{s.finishedAt ? ` · done ${fmtDT(s.finishedAt)}` : s.startedAt ? ` · started ${fmtDT(s.startedAt)}` : ''}</div>
                 </div>
                 <StageButtons stage={s} order={o} canPlan={planner} />
               </div>

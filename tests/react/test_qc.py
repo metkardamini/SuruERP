@@ -50,7 +50,8 @@ try:
         pg.select_option('[aria-label="Add stage"]', 'STG-002'); pg.click('[role=dialog] button:text-is("Add")'); pg.check('[aria-label="Cutting QC after"]')
         pg.click('button:has-text("Accept and create order")'); toast('ORD-00001')
         pg.goto('http://localhost:4173/production-queue'); pg.wait_for_selector('#prodq-table button:has-text("Start")')
-        pg.click('#prodq-table button:has-text("Start")'); toast('started'); pg.click('#prodq-table button:has-text("Update")'); pg.click('button:has-text("Mark completed")'); toast('completed')
+        pg.click('#prodq-table button:has-text("Start")'); pg.select_option('[aria-label=Operator]', 'ST-003'); pg.click('[aria-label="Start stage"] button:has-text("Start")')
+        toast('started'); pg.click('#prodq-table button:has-text("Update")'); pg.click('button:has-text("Mark completed")'); toast('completed')
         pg.click('.tb-av'); pg.click('text=Log out'); pg.wait_for_selector('button:has-text("Log in")')
 
         login('Admin / Office', 'ST-005', '5005')

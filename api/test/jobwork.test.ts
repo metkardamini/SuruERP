@@ -8,7 +8,8 @@ const app = buildApp();
 const admin = { Authorization: 'Bearer tok-admin' };
 const pur = { Authorization: 'Bearer tok-purchase' };
 const staff = { Authorization: 'Bearer tok-staff' };
-beforeEach(() => { setDbFactory(makeFakeDb().factory); });
+let fake: ReturnType<typeof makeFakeDb>;
+beforeEach(() => { fake = makeFakeDb(); setDbFactory(fake.factory); });
 const job = async () => {
   await request(app).post('/api/po-lines/POI-0002/accept').set(admin).send({ type: 'outsourced', vendorId: 'SUP-001', returnDate: '2026-12-20', rmSupply: 'suru' });
   return (await request(app).get('/api/job-work').set(pur)).body[0];
@@ -39,7 +40,7 @@ describe('job work', () => {
     const j = await job(); const u = (a: string, b = {}) => request(app).post(`/api/job-work/${j.stageId}/${a}`).set(pur).send(b);
     await u('rate', { rate: 1000, rateType: 'lump' }); await u('po'); await u('sent');
     expect((await u('rate', { rate: 1200, rateType: 'lump' })).body).toMatchObject({ amount: 1200, poStatus: 'generated', poRevised: true });
-    await request(app).post(`/api/order-stages/${j.stageId}/send`).set(admin).send({ challanNo: 'JWC-9', expectedReturn: '2026-12-20' });
+    await request(app).post(`/api/order-stages/${j.stageId}/send`).set(admin).send({ challanNo: 'JWC-9', expectedReturn: '2026-12-20', version: fake.tables.order_stages.find((x) => x.id === j.stageId)!.version });
     expect((await u('rate', { vendorId: 'SUP-NOPE', rate: 5, rateType: 'per_piece' })).body.error.code).toBe('bad_state');
   });
 });
