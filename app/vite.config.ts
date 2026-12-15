@@ -1,8 +1,8 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
 
-// Version shown in Profile → About: Netlify's commit ref when built there, else local.
-const version = (process.env.COMMIT_REF ?? 'local').slice(0, 7);
+// Version shown in Profile → About: the commit Render (or Netlify) built, else local.
+const version = (process.env.RENDER_GIT_COMMIT ?? process.env.COMMIT_REF ?? 'local').slice(0, 7);
 const built = new Date().toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
 
 export default defineConfig({
