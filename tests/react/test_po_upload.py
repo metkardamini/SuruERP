@@ -47,7 +47,10 @@ try:
         open('/tmp/KSB-PO.pdf','wb').write(b'%PDF-1.4 po'); open('/tmp/revised.pdf','wb').write(b'%PDF-1.4 po2'); open('/tmp/unreadable.pdf','wb').write(b'%PDF-1.4 x'); open('/tmp/po.docx','wb').write(b'PK')
         login('Admin / Office', 'ST-001', '1111')
         pg.goto('http://localhost:4173/sale-orders'); pg.wait_for_selector('#inbox-table')
-        pg.click('button:has-text("Upload PO")'); pg.set_input_files('[aria-label="PO file"]', '/tmp/po.docx')
+        pg.click('button:has-text("Upload PO")')
+        with pg.expect_file_chooser(timeout=5000) as fc: pg.click('[aria-label="Upload PO"] .uz')
+        check('U0 clicking the drop zone opens the file picker', fc.value is not None)
+        pg.set_input_files('[aria-label="PO file"]', '/tmp/po.docx')
         check('U1 other file types refused with a plain message', 'PDF or a photo' in pg.wait_for_selector('[aria-label="Upload PO"] [role=alert]').inner_text())
         pg.set_input_files('[aria-label="PO file"]', '/tmp/KSB-PO.pdf'); pg.wait_for_selector('[aria-label="Check uploaded PO"]')
         d = '[aria-label="Check uploaded PO"]'
