@@ -3,6 +3,27 @@
 Running log of the React + Node rebuild: what was built each day, choices made on Damini's behalf, and open questions.
 Newest entry first.
 
+## 15 Dec 2026 — Upload a customer PO, read automatically (moved up: needed for go-live)
+
+**What works**
+- Sale Orders → **Upload PO**: drop a PDF or a photo of the customer's PO. Claude reads the customer, PO number, PO date, due date,
+  plant, buyer contact and every line (item code, description, qty, unit, unit price, delivery date, drawing ref), using the same
+  instructions as the original ERP (KSB layout, day-first dates, every page).
+- The PO form then opens **filled in for checking**. Nothing is saved until the person presses Add. It shows:
+  the customer matched to the customer master (exact, near match to confirm, or several to pick from; "Ltd / Pvt / India" ignored);
+  item codes matched to Product Codes (leading zeros and customer codes in product aliases map to our code); "New Product Code" for
+  unknown items; when each item was last ordered (PO, date, qty, price); and a note when the PO number is already in the inbox.
+- Saving an uploaded PO whose number exists marks it **Re-received** (compare with the earlier copy), as the original. Typing a
+  duplicate by hand is still refused.
+- The customer's original file is kept with the PO ("Customer's PO" on the PO detail screen).
+- If reading fails (bad scan) or isn't set up, the form opens empty with the file attached, so work never stops.
+- Reading runs on the server; the key never reaches the browser (the original ERP sent it from the browser).
+
+**Needs Damini:** add `ANTHROPIC_API_KEY` in Render → suru-erp-api → Environment. Model: `claude-sonnet-5-5` (setting `ANTHROPIC_MODEL`).
+
+**Tests:** API 214/214 (new `poread.test.ts`, 5 tests). Browser: all 17 suites pass, new `test_po_upload.py` 8/8 (reading is a
+stand-in in tests). Not yet tried on real customer PDFs — please upload a KSB, Sulzer and a scanned PO once the key is set.
+
 ## For 15 Dec — start here
 
 Every scheduled day (9–14 Dec) is on `main`, tested, and its database changes are live on Supabase (migrations up to 024).

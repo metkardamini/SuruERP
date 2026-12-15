@@ -1,7 +1,7 @@
-import { useState, type FormEvent } from 'react';
+import { Fragment, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useNavigate } from 'react-router-dom';
-import { api, ApiError } from '../../lib/api';
+import { api, ApiError, openFile, type FileRef } from '../../lib/api';
 import { normCode } from '../../lib/normCode';
 import { useToast } from '../../lib/toast';
 import type { Po } from './types';
@@ -17,22 +17,36 @@ const isBlank = (l: Line) => !l.itemCode.trim() && !l.description.trim() && !l.q
 
 // Add PO manually (original subManual). Item code = Product Code; known codes fill the description. The PO and its
 // lines are saved together; a PO number that already exists is refused (upload the revised PDF instead).
-export function AddPo({ onClose }: { onClose: () => void }) {
+export type PoRead = {
+  customerName: string; customer: { id: string; name: string; confidence: 'exact' | 'near' | 'several'; others: { id: string; name: string }[] } | null;
+  poNo: string; poDate: string; dueDate: string; plantNo: string; contact: { name: string; phone: string; email: string };
+  items: { lineNo: string; itemCode: string; readCode: string; description: string; qty: number; unit: string; price: number | null; drawingRef: string; deliveryDate: string;
+    product: { code: string; name: string; viaAlias: boolean } | null; lastOrdered: { poNo: string; poDate: string | null; customer: string; qty: number; unit: string; price: number | null } | null }[];
+  duplicateOf: { id: string; poNo: string; customer: string; poDate: string | null } | null; warnings: string[];
+};
+type Hint = PoRead['items'][number] | null;
+
+export function AddPo({ onClose, read, file, problem }: { onClose: () => void; read?: PoRead | null; file?: FileRef | null; problem?: string | null }) {
+  const uploaded = file !== undefined;
   const toast = useToast(); const qc = useQueryClient(); const nav = useNavigate();
   const customers = useQuery({ queryKey: ['customers'], queryFn: () => api<Customer[]>('/customers') });
   const products = useQuery({ queryKey: ['products'], queryFn: () => api<Product[]>('/products') });
-  const [f, setF] = useState({ customerId: '', poNo: '', poDate: iso(new Date()), dueDate: '', plantNo: '', contactName: '', contactPhone: '', contactEmail: '' });
-  const [lines, setLines] = useState<Line[]>([blankLine(1)]);
+  const [f, setF] = useState({ customerId: read?.customer?.id ?? '', poNo: read?.poNo ?? '', poDate: read?.poDate || iso(new Date()), dueDate: read?.dueDate ?? '', plantNo: read?.plantNo ?? '',
+    contactName: read?.contact.name ?? '', contactPhone: read?.contact.phone ?? '', contactEmail: read?.contact.email ?? '' });
+  const [lines, setLines] = useState<Line[]>(read?.items.length ? read.items.map((x, i) => ({ lineNo: x.lineNo || String((i + 1) * 10), itemCode: x.itemCode, description: x.description, qty: x.qty ? String(x.qty) : '',
+    unit: x.unit || 'Nos', price: x.price != null ? String(x.price) : '', deliveryDate: x.deliveryDate, drawingRef: x.drawingRef, partialDispatch: false })) : [blankLine(1)]);
+  const [hints, setHints] = useState<Hint[]>(read?.items.map((x) => x) ?? []);
   const [err, setErr] = useState<{ msg: string; field?: string; lines?: number[] } | null>(null);
   const kept = () => lines.filter((l) => !isBlank(l));
   const save = useMutation({
     mutationFn: () => api<Po>('/sale-orders', { method: 'POST', body: {
       customerId: f.customerId, poNo: f.poNo, poDate: f.poDate, dueDate: f.dueDate, plantNo: f.plantNo, contact: { name: f.contactName, phone: f.contactPhone, email: f.contactEmail },
       lines: kept().map((l) => ({ ...l, deliveryDate: l.deliveryDate || null })),
+      ...(uploaded ? { source: 'uploaded', file: file ?? null } : {}),
     } }),
     onSuccess: (po) => {
       void qc.invalidateQueries({ queryKey: ['sale-orders'] });
-      toast(`PO ${po.poNo} added with ${po.lines.length} line${po.lines.length > 1 ? 's' : ''}.`); onClose();
+      toast(`PO ${po.poNo} added with ${po.lines.length} line${po.lines.length > 1 ? 's' : ''}${po.isReReceived ? ' — marked Re-received for review' : ''}.`); onClose();
       setTimeout(() => document.querySelector(`tr[data-po-id="${po.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 200);
     },
     onError: (e) => { const ae = e as ApiError; setErr({ msg: ae.message, field: ae.field }); },
@@ -56,10 +70,11 @@ export function AddPo({ onClose }: { onClose: () => void }) {
   const fg = (k: string) => 'fg' + (err?.field === k ? ' bad' : '');
   const badLine = (i: number) => (err?.lines?.includes(i) ? ' bad' : '');
   return (
-    <div className="modal-bg open" role="dialog" aria-label="Add PO manually">
+    <div className="modal-bg open" role="dialog" aria-label={uploaded ? 'Check uploaded PO' : 'Add PO manually'}>
       <form className="modal wide" style={{ maxWidth: 1000 }} onSubmit={submit}>
-        <div className="mh"><span className="mt">Add PO manually</span><button type="button" className="xb" onClick={onClose}>✕</button></div>
+        <div className="mh"><span className="mt">{uploaded ? 'Check the PO before saving' : 'Add PO manually'}</span><button type="button" className="xb" onClick={onClose}>✕</button></div>
         {err && <div className="serr show" role="alert">{err.msg}{err.field === 'poNo' && /already exists/.test(err.msg) && <> <a href="#" onClick={(e) => { e.preventDefault(); onClose(); nav('/sale-orders?q=' + encodeURIComponent(f.poNo)); }}>Find it in the inbox</a></>}</div>}
+        {uploaded && <UploadBanner read={read ?? null} file={file ?? null} problem={problem ?? null} customerId={f.customerId} onPick={(id) => setF({ ...f, customerId: id })} />}
         <div className="fr2">
           <div className={fg('customerId')}><label>Customer <span className="req">*</span></label>
             <select aria-label="Customer" value={f.customerId} onChange={(e) => setF({ ...f, customerId: e.target.value })}><option value="">Select customer...</option>{(customers.data ?? []).filter((c) => c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
@@ -81,8 +96,8 @@ export function AddPo({ onClose }: { onClose: () => void }) {
             <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 6, fontSize: 10.5, color: '#888', fontWeight: 600, marginBottom: 4 }}>
               <span>Line</span><span>Item code *</span><span>Description</span><span>Qty *</span><span>Unit</span><span>Price (₹)</span><span>Delivery date</span><span>Drawing ref</span><span title="Customer accepts part deliveries">Partial</span><span />
             </div>
-            {lines.map((l, i) => (
-              <div key={i} style={{ display: 'grid', gridTemplateColumns: GRID, gap: 6, marginBottom: 6 }}>
+            {lines.map((l, i) => (<Fragment key={i}>
+              <div style={{ display: 'grid', gridTemplateColumns: GRID, gap: 6, marginBottom: 6 }}>
                 <input aria-label={`Line ${i + 1} number`} style={cell} value={l.lineNo} onChange={(e) => setLine(i, 'lineNo', e.target.value)} />
                 <input aria-label={`Line ${i + 1} item code`} className={badLine(i)} list="pm-codes" style={cell} value={l.itemCode} onChange={(e) => setLine(i, 'itemCode', e.target.value)} />
                 <input aria-label={`Line ${i + 1} description`} style={cell} value={l.description} onChange={(e) => setLine(i, 'description', e.target.value)} />
@@ -92,13 +107,14 @@ export function AddPo({ onClose }: { onClose: () => void }) {
                 <input aria-label={`Line ${i + 1} delivery date`} type="date" style={cell} value={l.deliveryDate} onChange={(e) => setLine(i, 'deliveryDate', e.target.value)} />
                 <input aria-label={`Line ${i + 1} drawing ref`} style={cell} value={l.drawingRef} onChange={(e) => setLine(i, 'drawingRef', e.target.value)} />
                 <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'center' }}><input type="checkbox" aria-label={`Line ${i + 1} partial dispatch`} checked={l.partialDispatch} onChange={(e) => setLine(i, 'partialDispatch', e.target.checked)} /></label>
-                <button type="button" aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))} style={{ background: 'none', border: '1px solid #D8D8D8', borderRadius: 6, cursor: 'pointer', color: '#A32D2D' }}>x</button>
+                <button type="button" aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1} onClick={() => { setLines(lines.filter((_, j) => j !== i)); setHints(hints.filter((_, j) => j !== i)); }} style={{ background: 'none', border: '1px solid #D8D8D8', borderRadius: 6, cursor: 'pointer', color: '#A32D2D' }}>x</button>
               </div>
-            ))}
+              {hints[i] && <LineHint h={hints[i]!} code={l.itemCode} known={!!products.data?.some((x) => normCode(x.code) === normCode(l.itemCode))} />}
+            </Fragment>))}
           </div>
           <datalist id="pm-codes">{(products.data ?? []).map((p) => <option key={p.code} value={p.code}>{p.name}</option>)}</datalist>
         </div>
-        <button type="button" className="btn sm" onClick={() => setLines([...lines, blankLine(lines.length + 1)])} style={{ margin: '.5rem 0' }}><i className="ti ti-plus" /> Add line item</button>
+        <button type="button" className="btn sm" onClick={() => { setLines([...lines, blankLine(lines.length + 1)]); setHints([...hints, null]); }} style={{ margin: '.5rem 0' }}><i className="ti ti-plus" /> Add line item</button>
         <div style={{ fontSize: 10.5, color: '#888' }}>Empty rows are ignored. Leave the delivery date empty to use the PO due date. Item code = Product Code; a new code gets a Product master entry when the line is accepted.</div>
         <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end', marginTop: '.85rem' }}>
           <button type="button" className="btn" onClick={onClose}>Cancel</button>
@@ -107,4 +123,37 @@ export function AddPo({ onClose }: { onClose: () => void }) {
       </form>
     </div>
   );
+}
+
+const note = (bg: string, fg: string) => ({ background: bg, color: fg, borderRadius: 8, padding: '8px 12px', fontSize: 12, marginBottom: 10 }) as const;
+const money = (n: number | null) => (n == null ? '' : ` at ₹${n.toLocaleString('en-IN')}`);
+const day = (d: string | null) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
+
+/** What was read, and what to check: reading problems, customer match, PO number already in the inbox. */
+function UploadBanner({ read, file, problem, customerId, onPick }: { read: PoRead | null; file: FileRef | null; problem: string | null; customerId: string; onPick: (id: string) => void }) {
+  const c = read?.customer;
+  return (
+    <div data-testid="upload-banner">
+      <div style={note('var(--accent-soft)', 'var(--accent-ink)')}>
+        {problem ? <><strong>Fill in by hand.</strong> {problem}</> : <><strong>Read automatically — check every field before saving.</strong> Nothing is saved until you press Add.</>}
+        {file && <> · <a href="#" onClick={(e) => { e.preventDefault(); void openFile(file); }} style={{ fontWeight: 600 }}>Open {file.name}</a></>}
+      </div>
+      {read && read.customerName && (!c ? <div style={note('#FCEBEB', '#791F1F')}>The PO is from “{read.customerName}”, which is not in the customer master. Pick the customer, or add them in Customer master first.</div>
+        : c.confidence !== 'exact' && <div style={note('#FFF3E0', '#854F0B')}>The PO says “{read.customerName}”. {c.confidence === 'near' ? <>Matched to <strong>{c.name}</strong> — check it is the same company.</> : <>Several customers are close: {[c, ...c.others].map((o, i) => <span key={o.id}>{i ? ', ' : ''}<a href="#" onClick={(e) => { e.preventDefault(); onPick(o.id); }} style={{ fontWeight: o.id === customerId ? 700 : 500 }}>{o.name}</a></span>)}. Pick the right one.</>}</div>)}
+      {read?.duplicateOf && <div style={note('#F3E8FB', '#6B2FA0')}>PO {read.duplicateOf.poNo} ({read.duplicateOf.customer}{read.duplicateOf.poDate ? `, ${day(read.duplicateOf.poDate)}` : ''}) is already in the inbox. Saving this copy marks it <strong>Re-received</strong>, so you can compare the two before acting.</div>}
+      {read && read.warnings.length > 0 && <div style={note('#FFF3E0', '#854F0B')}>{read.warnings.join(' ')}</div>}
+    </div>
+  );
+}
+
+/** Per line: whether the code is a known Product Code, and when it was last ordered. */
+function LineHint({ h, code, known }: { h: NonNullable<Hint>; code: string; known: boolean }) {
+  const bits: React.ReactNode[] = [];
+  if (!code.trim()) bits.push(<span key="n" style={{ color: '#A32D2D' }}>No item code read — enter it.</span>);
+  else if (!known) bits.push(<span key="k" style={{ color: '#854F0B' }}>New Product Code — a Product master entry is created when the line is accepted.</span>);
+  else if (h.product?.viaAlias) bits.push(<span key="a" style={{ color: '#27500A' }}>Customer code {h.readCode} → our Product Code {h.product.code}.</span>);
+  else if (h.readCode && h.readCode !== code) bits.push(<span key="z" style={{ color: '#27500A' }}>Read as {h.readCode} — same Product Code.</span>);
+  if (h.lastOrdered) bits.push(<span key="l">Last ordered on PO {h.lastOrdered.poNo}{h.lastOrdered.poDate ? ` (${day(h.lastOrdered.poDate)})` : ''}: {h.lastOrdered.qty} {h.lastOrdered.unit}{money(h.lastOrdered.price)}.</span>);
+  else if (code.trim()) bits.push(<span key="f">First order for this item.</span>);
+  return <div className="line-hint" style={{ fontSize: 10.5, color: '#666', margin: '-3px 0 8px 4px', display: 'flex', gap: 10, flexWrap: 'wrap' }}>{bits}</div>;
 }

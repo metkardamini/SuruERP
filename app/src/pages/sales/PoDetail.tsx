@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api } from '../../lib/api';
+import { openFile } from '../../lib/api';
 import { AcceptLine } from './AcceptLine';
 import { AskReason, EditContact, PoDiff, StatusBadge, displayStatus, useUndo } from './PoDialogs';
 import { LineActions, Production } from './SaleOrders';
@@ -44,6 +45,7 @@ export function PoDetail() {
             <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 2 }}>{po.customer}</div>
           </div>
           <div style={{ display: 'flex', gap: 8 }}>
+            {po.file && <button className="btn" onClick={() => void openFile(po.file!)}><i className="ti ti-file-type-pdf" /> Customer's PO</button>}
             {po.isReReceived && <button className="btn" onClick={() => setDiff(true)}><i className="ti ti-git-compare" /> Compare with earlier copy</button>}
             {po.reReceivedFromId && <Link className="btn" to={`/sale-orders/${po.reReceivedFromId}`}>Open earlier copy</Link>}
           </div>

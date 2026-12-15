@@ -5,7 +5,7 @@ export type PoLine = {
   order: { id: string; status: string; fgQty: number; mfgQty: number; mfgType: string | null; batchId: string | null; qtyDispatched: number; rmShort: boolean } | null;
 };
 export type Po = {
-  id: string; poNo: string; customerId: string | null; customer: string; poDate: string | null; dueDate: string | null; plantNo: string; source: string;
+  id: string; poNo: string; customerId: string | null; customer: string; poDate: string | null; dueDate: string | null; plantNo: string; source: string; file?: import('../../lib/api').FileRef | null;
   isReReceived: boolean; reReceivedFromId: string | null; contact: { name?: string; phone?: string; email?: string } | null; createdAt: string | null; viewed: boolean; version: number; lines: PoLine[];
 };
 export type RouteStage = { stageId?: string; stageName: string; type?: 'inhouse' | 'outsourced'; vendorId?: string; hasQCAfter?: boolean };

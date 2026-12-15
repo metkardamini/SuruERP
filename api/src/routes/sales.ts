@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
+import { FileRef } from './files.js';
 import { ctx } from '../lib/auth.js';
 import { ApiError, fromDb } from '../lib/errors.js';
 import { normCode } from '../lib/validate.js';
@@ -39,7 +40,7 @@ const toLine = (i: ItemRow, o?: OrderRow) => ({
 });
 const toPo = (p: PoRow, lines: ReturnType<typeof toLine>[]) => ({
   id: p.id, poNo: p.po_no, customerId: p.customer_id, customer: p.customer_name ?? '', poDate: p.po_date, dueDate: p.due_date, plantNo: p.plant_no ?? '',
-  source: p.source ?? 'manual', isReReceived: p.is_re_received, reReceivedFromId: p.re_received_from_id,
+  source: p.source ?? 'manual', file: (p.extra?.file as FileRef | undefined) ?? null, isReReceived: p.is_re_received, reReceivedFromId: p.re_received_from_id,
   contact: (p.extra?.contact as { name?: string; phone?: string; email?: string }) ?? null, createdAt: p.created_at ?? null, viewed: !!p.extra?.viewedAt, version: p.version, lines,
 });
 
@@ -88,6 +89,7 @@ const PoInput = z.object({
   poDate: z.union([isoDate, z.literal('')]).optional().default(''), plantNo: blank,
   contact: z.object({ name: blank, phone: blank, email: blank }).optional().default({ name: '', phone: '', email: '' }),
   lines: z.array(LineInput).optional().default([]),
+  source: z.enum(['manual', 'uploaded']).optional().default('manual'), file: FileRef.nullable().optional().default(null),
 }).superRefine((p, k) => {
   // Same order of checks and the same messages as the original Add PO manually window.
   const head = !p.customerId ? 'customerId' : !p.poNo ? 'poNo' : !p.dueDate ? 'dueDate' : null;
@@ -115,13 +117,19 @@ saleOrderRoutes.post('/', async (req, res, next) => {
     const { db } = ctx(req);
     const p = parse(PoInput, req.body);
     const r = await db.rpc('create_purchase_order', { p: {
-      poNo: p.poNo, customerId: p.customerId, poDate: p.poDate || null, dueDate: p.dueDate, plantNo: p.plantNo, contact: p.contact, source: 'manual',
+      poNo: p.poNo, customerId: p.customerId, poDate: p.poDate || null, dueDate: p.dueDate, plantNo: p.plantNo, contact: p.contact, source: p.source,
       lines: p.lines.map((l) => ({ ...l, lineNo: l.lineNo ?? undefined })),
     } });
     if (r.error) {
       const e = fromDb(r.error, 'purchase order');
       const field = PO_FIELD[e.code.toUpperCase()] ?? (/customer/i.test(e.message) ? 'customerId' : /due date/i.test(e.message) ? 'dueDate' : /line|item|quantity/i.test(e.message) ? 'lines' : undefined);
       throw Object.assign(e, { field });
+    }
+    if (p.file) {
+      // keep the customer's original PO with it (uploaded POs)
+      const cur = await db.from('purchase_orders').select('extra,version').eq('id', r.data as string);
+      const row = ((cur.data as Record<string, any>[] | null) ?? [])[0];
+      if (row) await db.from('purchase_orders').update({ extra: { ...(row.extra ?? {}), file: p.file }, version: row.version }).eq('id', r.data as string);
     }
     res.status(201).json((await loadPos(db, r.data as string))[0]);
   } catch (e) { next(e); }

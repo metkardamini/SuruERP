@@ -4,6 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { useQuery } from '@tanstack/react-query';
 import { api } from '../../lib/api';
 import { AcceptLine } from './AcceptLine';
+import { UploadPo } from './UploadPo';
 import { AddPo } from './AddPo';
 import { AskReason, EditContact, PoDiff, StatusBadge, displayStatus, useUndo } from './PoDialogs';
 import { type Po, type PoLine, ORDER_STATUS, fmtD } from './types';
@@ -22,6 +23,7 @@ export function SaleOrders() {
   const [params] = useSearchParams();
   const [q, setQ] = useState(params.get('q') ?? '');
   const [adding, setAdding] = useState(false);
+  const [uploading, setUploading] = useState(false);
   const [showRe, setShowRe] = useState(true);
   const [accepting, setAccepting] = useState<{ po: Po; line: PoLine } | null>(null);
   const [asking, setAsking] = useState<{ line: PoLine; kind: 'discuss' | 'discard' } | null>(null);
@@ -57,10 +59,10 @@ export function SaleOrders() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, flexWrap: 'wrap', gap: 8 }}>
         <div style={{ fontSize: 16, fontWeight: 700 }}>PO inbox</div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-          <button className="btn" disabled title="PDF reading comes in a later build"><i className="ti ti-upload" /> Upload PDF <span className="soon">soon</span></button>
+          <button className="btn primary" onClick={() => setUploading(true)}><i className="ti ti-upload" /> Upload PO</button>
           <button className="btn" onClick={() => downloadCsv(`po-lines-${stamp()}.csv`, ['Customer', 'PO number', 'PO date', 'Due date', 'Re-received', 'Line', 'Item code', 'Description', 'Qty', 'Unit', 'Price', 'Delivery date', 'Status', 'Order', 'Dispatched'],
             pos.flatMap((p) => p.lines.map((l) => [p.customer, p.poNo, p.poDate, p.dueDate, p.isReReceived ? 'Yes' : '', l.lineNo, l.itemCode, l.description, l.qty, l.unit, l.price, l.deliveryDate, l.status, l.orderId, l.qtyDispatched])))}><i className="ti ti-download" /> Export</button>
-          <button className="btn primary" onClick={() => setAdding(true)}><i className="ti ti-edit" /> Add manually</button>
+          <button className="btn" onClick={() => setAdding(true)}><i className="ti ti-edit" /> Add manually</button>
         </div>
       </div>
       <div className="g4">
@@ -112,6 +114,7 @@ export function SaleOrders() {
         )}
       </>}
       {adding && <AddPo onClose={() => setAdding(false)} />}
+      {uploading && <UploadPo onClose={() => setUploading(false)} />}
       {accepting && <AcceptLine po={accepting.po} line={accepting.line} onClose={() => setAccepting(null)} />}
       {asking && <AskReason line={asking.line} kind={asking.kind} onClose={() => setAsking(null)} />}
       {contactFor && <EditContact po={contactFor} onClose={() => setContactFor(null)} />}

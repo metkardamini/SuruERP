@@ -16,6 +16,7 @@ import { toolRoutes } from './routes/tools.js';
 import { historyRoutes } from './routes/history.js';
 import { drawingRoutes, fileRoutes } from './routes/files.js';
 import { jobWorkRoutes } from './routes/jobwork.js';
+import { poReadRoutes } from './routes/poread.js';
 import { productRoutes, rmStockRoutes, routingRoutes } from './routes/products.js';
 import { companyRoutes, permissionRoutes, stageRoutes, staffRoutes, supplierRoutes } from './routes/admin.js';
 
@@ -55,6 +56,7 @@ export function buildApp() {
   app.use('/api/files', fileRoutes);
   app.use('/api/drawings', drawingRoutes);
   app.use('/api/job-work', jobWorkRoutes);
+  app.use('/api/po-read', poReadRoutes);
 
   app.use((_req, _res, next) => next(new ApiError(404, 'not_found', 'No such API route.')));
   // eslint-disable-next-line @typescript-eslint/no-unused-vars
