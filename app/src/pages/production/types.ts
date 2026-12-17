@@ -15,7 +15,7 @@ export type Order = {
 /** BR-WF-003: what holds the order up, who must act, the next action. `blocked` = someone other than the shop floor must act. */
 export type Blocker = { blocked: boolean; reason: string; role: string; next: string };
 export type OrderDetail = Order & { log: { at: string; by: string; stage: string; status: string; notes: string }[] };
-export type QueueRow = { pos: number; order: Omit<Order, 'stages'>; stage: OrderStage; stageCount: number };
+export type QueueRow = { pos: number; order: Omit<Order, 'stages'>; stage: OrderStage; stageCount: number; startBlock?: { code: 'waiting_on_rm' | 'no_bom'; reason: string } | null };
 
 export const STATUS_LABEL: Record<string, string> = {
   accepted: 'Not started', awaiting_rm: 'Waiting on RM', in_production: 'In progress', on_hold: 'On hold', awaiting_final_qc: 'Final inspection',

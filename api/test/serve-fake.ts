@@ -59,4 +59,15 @@ server.get('/_fake-storage/file', (req, res) => {
   res.set({ 'Content-Type': f.type ?? 'application/octet-stream', 'Access-Control-Allow-Origin': '*' }).send(f.body);
 });
 server.use(buildApp());
-server.listen(port, () => console.log(`fake-db API on :${port}`));
+server.listen(port, () => {
+  console.log(`fake-db API on :${port}`);
+  // FAKE_QUEUE_BLOCKS=1 (15 Dec decisions): ORD-00001 has no BOM; ORD-00002 started partially, so ORD-00003 waits on raw material.
+  if (process.env.FAKE_QUEUE_BLOCKS) void (async () => {
+    fake.tables.bom_entries.splice(fake.tables.bom_entries.findIndex((b) => b.part_no === 'DEMO-PRD-002'), 1);
+    const call = (path: string, body: object) => fetch(`http://localhost:${port}/api/${path}`, { method: 'POST', headers: { Authorization: 'Bearer tok-admin', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    await call('po-lines/POI-0002/accept', { type: 'inhouse', stages: [{ stageName: 'Cutting' }] });
+    await call('po-lines/POI-0001/accept', { type: 'inhouse', stages: [{ stageName: 'Cutting' }], fgOverrideReason: 'Customer wants a fresh batch' });
+    fake.tables.orders.find((o) => o.id === 'ORD-00002')!.extra.sim_short = 5;
+    await call('orders/ORD-00002/start', { mode: 'partial' });
+  })();
+});

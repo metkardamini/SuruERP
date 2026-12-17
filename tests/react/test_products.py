@@ -78,7 +78,7 @@ try:
         pg.fill('[aria-label="Wastage %"]', '10'); pg.click('button:has-text("Save BOM entry")'); t = toast('REV.02')
         pg.wait_for_selector('text=REV.02'); pg.click('button:has-text("View history")')
         check('P8 editing the BOM makes REV.02 and keeps REV.01 in history', pg.is_visible('text=replaced') and 'saved as REV.02' in t, t)
-        pg.fill('[aria-label="Where used"]', 'ss316'); pg.wait_for_selector('text=1 part uses this material')
+        pg.fill('[aria-label="Where used"]', 'ss316'); pg.wait_for_selector('text=2 parts use this material')  # IN003910 and the demo product's BOM (SS316)
         pg.screenshot(path='/tmp/shot_bom.png', full_page=False)
         check('P9 where used finds this product by its raw material', 'IN003910' in pg.inner_text('[role=dialog]'))
 

@@ -61,6 +61,9 @@ describe('QC', () => {
     expect((await request(app).post(`/api/qc/rework/${o.id}`).set(qi).send({ qty: 1, action: 'rework' })).body.error.message).toMatch(/stages, or a vendor/);
     const r = await request(app).post(`/api/qc/rework/${o.id}`).set(qi).send({ qty: 1, action: 'rework', stages: [{ stageName: 'Grinding' }] });
     expect(r.status).toBe(201); expect(r.body.reworkOrder).toMatch(/^ORD-/);
+    // 15 Dec decision (BR-RWK-004): the rework order takes fresh raw material from the BOM when it starts.
+    const rw = (await request(app).get(`/api/orders/${r.body.reworkOrder}`).set(admin)).body;
+    expect(rw).toMatchObject({ rmIssued: false, linkedFrom: o.id, mfgQty: 1 });
     expect((await request(app).post(`/api/qc/rework/${o.id}`).set(qi).send({ qty: 1, action: 'scrap', reason: 'Beyond repair' })).status).toBe(201);
     expect((await request(app).get('/api/qc/rework').set(qi)).body).toEqual([]);
   });

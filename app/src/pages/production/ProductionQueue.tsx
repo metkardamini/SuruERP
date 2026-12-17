@@ -89,7 +89,7 @@ export function ProductionQueue() {
                     : <>{stageState(r.stage)}{r.stage.operator ? <div style={{ color: '#888' }}>Operator: {r.stage.operator}</div> : null}{r.order.daysInStage ? <div style={{ color: '#888' }}>{r.order.daysInStage} day{r.order.daysInStage > 1 ? 's' : ''} at this stage</div> : null}</>}</td>
                   <td><div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
                     {held ? (planner ? <button className="btn sm" disabled={resume.isPending} onClick={() => resume.mutate(r.order.id)} title="Resume this order to clear the hold">Resume</button> : <span style={{ fontSize: 11, color: '#A32D2D' }}>PPC must resume it</span>)
-                      : <StageButtons stage={r.stage} order={r.order} canPlan={planner} onDialog={onDialog} />}
+                      : <StageButtons stage={r.stage} order={r.order} canPlan={planner} onDialog={onDialog} startBlock={r.startBlock} />}
                   </div></td>
                 </tr>
               );

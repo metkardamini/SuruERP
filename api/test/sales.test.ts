@@ -37,11 +37,14 @@ describe('PO inbox and PO detail', () => {
     expect(r.body.lines.map((l: any) => l.lineNo)).toEqual([1, 2, 30]);
     expect(r.body.lines[0]).toMatchObject({ price: null, value: null });
   });
-  it('SO3 duplicate PO number refused, in any spelling and for any customer (TC-PO-002, BR-PO-001/003)', async () => {
+  it('SO3 duplicate PO number refused for the same customer, in any spelling (TC-PO-002, BR-PO-001/003); another customer may use it (15 Dec)', async () => {
     const r = await request(app).post('/api/sale-orders').set(admin).send({ ...po, poNo: '45-00001' });
     expect(r.status).toBe(409);
-    expect(r.body.error).toMatchObject({ code: 'duplicate_po', field: 'poNo', message: 'PO 45-00001 already exists in the system. If this is an updated/resent version, upload it as a PDF instead — that goes to the Re-received section for review.' });
+    expect(r.body.error).toMatchObject({ code: 'duplicate_po', field: 'poNo', message: 'PO 45-00001 already exists for Demo Customer 1. If this is an updated/resent version, upload it as a PDF instead — that goes to the Re-received section for review.' });
     expect(fake.tables.purchase_orders).toHaveLength(1);
+    fake.tables.customers.push({ ...structuredClone(fake.tables.customers[0]), id: 'CUS-002', name: 'Demo Customer 2' });
+    const other = await request(app).post('/api/sale-orders').set(admin).send({ ...po, customerId: 'CUS-002', poNo: '4500001' });
+    expect(other.status).toBe(201); expect(other.body.isReReceived).toBe(false);
   });
   it('SO3a PO number free again once every line of the earlier PO was discarded', async () => {
     await request(app).post('/api/po-lines/POI-0001/discard').set(admin).send({ reason: 'Entered twice' });
@@ -107,7 +110,7 @@ describe('PO inbox and PO detail', () => {
 describe('PO line actions', () => {
   it('SL1 acceptance info: FG free for the Product Code', async () => {
     const r = await request(app).get('/api/po-lines/POI-0001/acceptance').set(admin);
-    expect(r.body).toMatchObject({ fgAvailable: 30, product: { id: 'PT-0001' }, routing: null, bom: null });
+    expect(r.body).toMatchObject({ fgAvailable: 30, product: { id: 'PT-0001' }, routing: null, bom: { revision: 'REV.01' } });
   });
   it('SL2 manufacturing while FG is free needs an FG override reason (database refusal passed on)', async () => {
     const r = await request(app).post('/api/po-lines/POI-0001/accept').set(admin).send({ type: 'inhouse', stages: [{ stageName: 'Cutting' }] });

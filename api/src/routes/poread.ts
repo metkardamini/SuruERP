@@ -177,7 +177,8 @@ poReadRoutes.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), asyn
       for (const a of (p.aliases as Row[]) ?? []) for (const k of [a.aliasName, a.custDrawingNo]) if (k && (!a.customerId || a.customerId === customer?.id)) byAlias.set(normCode(String(k)), p);
     }
     const poNo = String(read.poNumber ?? '').trim();
-    const dup = poNo ? pos.find((p) => normCode(p.poNo) === normCode(poNo)) : undefined;
+    // 15 Dec decision: a PO number is unique per customer, not across customers.
+    const dup = poNo && customer?.id ? pos.find((p) => p.customerId === customer.id && normCode(p.poNo) === normCode(poNo)) : undefined;
     const allLines = pos.flatMap((p) => p.lines.map((l) => ({ ...l, poNo: p.poNo, poDate: p.poDate, customer: p.customer })));
     const items = (Array.isArray(read.items) ? read.items : []).map((it, i) => {
       const code = String(it.itemCode ?? '').trim();

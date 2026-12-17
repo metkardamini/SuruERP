@@ -7,7 +7,8 @@ import { makeFakeDb } from './fakeDb.js';
 const app = buildApp();
 const admin = { Authorization: 'Bearer tok-admin' };
 const qi = { Authorization: 'Bearer tok-qi' };
-beforeEach(() => { setDbFactory(makeFakeDb().factory); });
+let fake: ReturnType<typeof makeFakeDb>;
+beforeEach(() => { fake = makeFakeDb(); setDbFactory(fake.factory); });
 
 describe('history', () => {
   it('H1 sale order history: status counts, delivery, completed PO, discarded line', async () => {
@@ -17,6 +18,7 @@ describe('history', () => {
     await request(app).post('/api/po-lines/POI-0001/accept').set(admin).send({ type: 'fg', fgQty: 20 });
     await request(app).post('/api/qc/inspect').set(qi).send({ checkpoint: 'fg_release', subjectId: 'ORD-00001', passed: 20 });
     const id = (await request(app).post('/api/dispatches').set(admin).send({ lines: [{ orderId: 'ORD-00001', qty: 20 }], invoiceNo: 'INV-9' })).body.id;
+    fake.tables.dispatches.find((x) => x.id === id)!.documents = [{ name: 'INV-9.pdf' }]; // needed to confirm (15 Dec)
     await request(app).post(`/api/dispatches/${id}/confirm`).set(admin);
     h = (await request(app).get('/api/history/sale-orders').set(admin)).body;
     expect(h.pos[0]).toMatchObject({ complete: true, counts: { delivered: 1, discarded: 1 } });

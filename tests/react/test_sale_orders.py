@@ -75,7 +75,7 @@ try:
         pg.fill('[aria-label="PO number"]', '45-00001'); pg.fill('[aria-label="Line 1 item code"]', 'ASM-500')
         pg.click('button:has-text("Add to PO inbox")'); pg.wait_for_selector('[role=dialog] [role=alert]:has-text("already exists")')
         a = alert()
-        check('O6 duplicate PO number refused (TC-PO-002) with the original advice; PO number marked', 'PO 45-00001 already exists in the system' in a and 'upload it as a PDF' in a and pg.locator('.fg.bad input[aria-label="PO number"]').count() == 1, a)
+        check('O6 duplicate PO number for the same customer refused (TC-PO-002) with the original advice; PO number marked', 'PO 45-00001 already exists for Demo Customer 1' in a and 'upload it as a PDF' in a and pg.locator('.fg.bad input[aria-label="PO number"]').count() == 1, a)
         pg.fill('[aria-label="PO number"]', 'PO-TEST-13'); pg.fill('[aria-label="Line 1 number"]', '1'); pg.fill('[aria-label="Line 1 description"]', 'Pump assembly')
         pg.click('text=Add line item'); pg.fill('[aria-label="Line 2 number"]', '2'); pg.fill('[aria-label="Line 2 item code"]', 'NEW-OUT-7'); pg.fill('[aria-label="Line 2 qty"]', '40')
         pg.fill('[aria-label="Line 2 price"]', '12.5'); pg.check('[aria-label="Line 2 partial dispatch"]')

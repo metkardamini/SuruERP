@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { ctx } from '../lib/auth.js';
 import { ApiError, fromDb } from '../lib/errors.js';
 import { parse } from './admin.js';
+import { normCode } from '../lib/validate.js';
 
 // Production: orders, their stages and the production queue. Every change (start production with the
 // RM shortage choice, start / complete a stage, send to and receive from a vendor, hold, resume, cancel)
@@ -223,10 +224,25 @@ queueRoutes.get('/', async (req, res, next) => {
     const { db, staff } = ctx(req);
     const planner = ['admin', 'prodmgr', 'ppc'].includes(staff.role);
     const all = await loadOrders(db);
+    // 15 Dec decision: orders waiting on raw material stay in the queue with Start greyed out (and the reason), as do
+    // orders whose product has no bill of material yet — production cannot start until the BOM is declared.
     const eligible = all
-      .filter((o) => ['accepted', 'in_production', 'on_hold'].includes(o.status) && !o.waitingOnRm && o.mfgQty > 0 && o.current)
+      .filter((o) => ['accepted', 'awaiting_rm', 'in_production', 'on_hold'].includes(o.status) && o.mfgQty > 0 && o.current)
       .filter((o) => planner || (o.current!.type === 'inhouse' && staff.stages.includes(o.current!.name)));
-    res.json(queueOrder(eligible).map((o, i) => ({ pos: i + 1, order: { ...o, stages: undefined }, stage: o.current, stageCount: o.stages.length })));
+    const notStarted = eligible.filter((o) => !o.rmIssued && !(o.partType === 'assembly' || (o.mfgType === 'outsourced' && o.rmSupply === 'vendor')));
+    const noBom = new Set<string>();
+    if (notStarted.length) {
+      const r = await db.rpc('codes_without_bom', { p_codes: [...new Set(notStarted.map((o) => o.itemCode))] });
+      if (r.error) throw fromDb(r.error, 'bill of material');
+      for (const c of (r.data as string[] | null) ?? []) noBom.add(normCode(c));
+    }
+    const startBlock = (o: (typeof eligible)[number]) => {
+      if (o.rmIssued) return null;
+      if (o.waitingOnRm || o.status === 'awaiting_rm') return { code: 'waiting_on_rm', reason: 'Waiting for raw material — Procurement must confirm the RM first.' };
+      if (notStarted.includes(o) && noBom.has(normCode(o.itemCode))) return { code: 'no_bom', reason: `No bill of material for ${o.itemCode} — PPC must add the BOM before production can start.` };
+      return null;
+    };
+    res.json(queueOrder(eligible).map((o, i) => ({ pos: i + 1, order: { ...o, stages: undefined }, stage: o.current, stageCount: o.stages.length, startBlock: startBlock(o) })));
   } catch (e) { next(e); }
 });
 queueRoutes.post('/priority', async (req, res, next) => {

@@ -122,14 +122,34 @@ describe('production dashboard', () => {
     await post(admin, `order-stages/${ht}/send`, { version: v(ht), challanNo: 'JW-5', expectedReturn: '2026-01-05' });
     expect((await order(j.id)).blocker).toMatchObject({ blocked: true, reason: 'Vendor late: Demo Supplier 1 was due back 2026-01-05', role: 'Procurement', next: 'Chase the vendor' });
   });
-  it('PD3 waiting on RM: shown on the dashboard with its blocker, left out of the queue (BR-MFG-016)', async () => {
+  it('PD3 waiting on RM: shown on the dashboard with its blocker; in the queue with Start blocked and the reason (15 Dec)', async () => {
     const o = await accepted();
     fake.tables.orders[0].extra = { sim_short: 2 };
     await post(admin, `orders/${o.id}/start`, { mode: 'partial' });
     const list = (await request(app).get('/api/orders').set(admin)).body;
     expect(list.find((x: any) => x.linkedFrom === o.id)).toMatchObject({ waitingOnRm: true, blocker: { blocked: true, role: 'Procurement', reason: 'Waiting for raw material' } });
     const q = (await request(app).get('/api/production-queue').set(admin)).body;
-    expect(q.map((r: any) => r.order.id)).toEqual([o.id]);
+    const linked = list.find((x: any) => x.linkedFrom === o.id).id;
+    expect(q.map((r: any) => r.order.id).sort()).toEqual([o.id, linked].sort());
+    expect(q.find((r: any) => r.order.id === linked).startBlock).toMatchObject({ code: 'waiting_on_rm', reason: 'Waiting for raw material — Procurement must confirm the RM first.' });
+    expect(q.find((r: any) => r.order.id === o.id).startBlock).toBeNull();
+    const st = q.find((r: any) => r.order.id === linked).stage;
+    expect((await post(admin, `order-stages/${st.id}/start`, { version: st.version })).body.error.code).toBe('waiting_on_rm');
+  });
+  it('PD4 no bill of material: Start blocked in the queue with the reason; the database refuses the start (15 Dec)', async () => {
+    fake.tables.bom_entries.splice(fake.tables.bom_entries.findIndex((b) => b.part_no === 'DEMO-PRD-002'), 1);
+    const o = await accepted();
+    const q = (await request(app).get('/api/production-queue').set(admin)).body;
+    expect(q[0].startBlock).toMatchObject({ code: 'no_bom', reason: 'No bill of material for DEMO-PRD-002 — PPC must add the BOM before production can start.' });
+    const r = await post(admin, `order-stages/${o.stages[0].id}/start`, { version: 1 });
+    expect(r.status).toBe(400);
+    expect(r.body.error).toMatchObject({ code: 'no_bom', message: 'No bill of material for DEMO-PRD-002. Production cannot start until PPC adds the BOM (Product data).' });
+    expect((await order(o.id)).stages[0].status).toBe('Pending');
+  });
+  it('PD5 planner may start a stage without naming an operator (15 Dec: operator optional)', async () => {
+    const o = await accepted();
+    expect((await post(admin, `order-stages/${o.stages[0].id}/start`, { version: 1, operatorId: null })).status).toBe(204);
+    expect((await order(o.id)).stages[0]).toMatchObject({ status: 'In Progress', operatorId: null });
   });
 });
 

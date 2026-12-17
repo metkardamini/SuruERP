@@ -106,7 +106,7 @@ try:
         pg.fill('[aria-label="Due date"]', '2027-01-10'); pg.fill('[aria-label="PO date"]', '2026-12-12')
         pg.fill('[aria-label="Line 1 item code"]', 'DEMO-PRD-002'); pg.fill('[aria-label="Line 1 qty"]', '15')
         pg.click('button:has-text("Add to PO inbox")'); a = pg.wait_for_selector('[role=dialog] [role=alert]:has-text("already exists")').inner_text()
-        check('S19 the same PO number entered again is refused', 'PO 4500777 already exists in the system' in a, a)
+        check('S19 the same PO number entered again is refused', 'PO 4500777 already exists for Demo Customer 1' in a, a)
         pg.click('[aria-label="Add PO manually"] .xb')
         pg.click('.tb-av'); pg.click('text=Log out'); pg.wait_for_selector('button:has-text("Log in")')
         login('Production Staff', 'ST-003', '3333')

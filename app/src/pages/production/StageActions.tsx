@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useNavigate } from 'react-router-dom';
 import { api, ApiError } from '../../lib/api';
 import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../lib/toast';
@@ -16,8 +17,10 @@ type StageOrder = { id: string; status: string; itemCode: string; rmIssued: bool
 
 /** The button(s) for a stage's next step: Start, Update (complete), Send to vendor, Receive back.
  *  Every save carries the stage version that was loaded; if someone else moved the stage on meanwhile, the save is refused. */
-export function StageButtons({ stage, order, canPlan, onDialog }: { stage: OrderStage; order: StageOrder; canPlan: boolean; onDialog?: (open: boolean) => void }) {
-  const toast = useToast(); const qc = useQueryClient(); const { can } = useAuth();
+export type StartBlock = { code: 'waiting_on_rm' | 'no_bom'; reason: string } | null;
+
+export function StageButtons({ stage, order, canPlan, onDialog, startBlock }: { stage: OrderStage; order: StageOrder; canPlan: boolean; onDialog?: (open: boolean) => void; startBlock?: StartBlock }) {
+  const toast = useToast(); const qc = useQueryClient(); const { can } = useAuth(); const nav = useNavigate();
   const [open, setOpen] = useState<'complete' | 'send' | 'receive' | 'start' | 'rm' | null>(null);
   const [shortMsg, setShortMsg] = useState('');
   const [lastOp, setLastOp] = useState<string | null>(null);
@@ -39,6 +42,14 @@ export function StageButtons({ stage, order, canPlan, onDialog }: { stage: Order
     if (fresh && fresh.status === 'Pending') start.mutate({ operatorId: lastOp, version: fresh.version });
   };
   if (order.status === 'on_hold' || order.status === 'cancelled') return <span style={{ fontSize: 11, color: '#A32D2D' }}>{order.status === 'on_hold' ? 'On hold' : 'Cancelled'}</span>;
+  // 15 Dec: an order that cannot start yet (waiting on RM, or no BOM) shows Start greyed out with the reason.
+  if (startBlock && stage.status === 'Pending') return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 3, maxWidth: 230 }}>
+      <button className="btn primary sm" disabled aria-label={`Start ${order.id} (blocked)`} title={startBlock.reason} style={{ alignSelf: 'flex-start' }}><i className="ti ti-player-play" /> Start</button>
+      <span className="start-block" style={{ fontSize: 11, color: startBlock.code === 'no_bom' ? '#A32D2D' : '#854F0B' }}>{startBlock.reason}
+        {startBlock.code === 'no_bom' && canPlan && <> <a href="#" onClick={(e) => { e.preventDefault(); nav('/products'); }} style={{ color: 'var(--info)' }}>Open Product data</a></>}</span>
+    </div>
+  );
   if (order.waitingOnRm || order.status === 'awaiting_rm') return <span style={{ fontSize: 11, color: '#854F0B' }}>Awaiting raw material</span>;
   if (stage.qcStatus === 'awaiting') return <span style={{ fontSize: 11, color: '#534AB7' }}>Waiting for QC</span>;
   const canSend = canPlan || can('procurement'), canReceive = canPlan || can('inward');
@@ -84,15 +95,15 @@ function StartStage({ stage, orderId, busy, err, onClose, onStart }: { stage: Or
   const list = ops.data?.staff ?? [];
   return (
     <Shell title="Start stage" sub={`${orderId} · ${stage.name} · ${stage.qtyIn} to process`} err={shown} onClose={onClose}>
-      <div className={fgc(shown, 'operatorId')}><label>Operator {list.length > 0 && <span className="req">*</span>}</label>
+      <div className={fgc(shown, 'operatorId')}><label>Operator <span style={{ fontWeight: 400, color: '#888' }}>(optional)</span></label>
         <select aria-label="Operator" value={op} onChange={(e) => setOp(e.target.value)}>
-          <option value="">{list.length ? 'Select operator...' : 'No production staff — recorded under your name'}</option>
+          <option value="">{list.length ? 'Not specified' : 'No production staff — recorded under your name'}</option>
           {list.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
         </select>
         <div style={{ fontSize: 11, color: '#888', marginTop: 4 }}>{ops.isLoading ? 'Loading staff…' : ops.data?.qualified ? `${list.length} staff qualified for this stage` : list.length ? 'No staff specifically tagged for this stage — showing all production staff' : ''}</div>
       </div>
       <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}><button className="btn" onClick={onClose}>Cancel</button>
-        <button className="btn primary" disabled={busy || ops.isLoading} onClick={() => { setLocal(null); if (list.length && !op) { setLocal({ msg: 'Select an operator for this stage.', field: 'operatorId' }); return; } onStart(op || null); }}><i className="ti ti-player-play" /> Start</button></div>
+        <button className="btn primary" disabled={busy || ops.isLoading} onClick={() => { setLocal(null); onStart(op || null); }}><i className="ti ti-player-play" /> Start</button></div>
     </Shell>
   );
 }

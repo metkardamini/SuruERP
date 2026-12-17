@@ -43,6 +43,10 @@ describe('PO reading', () => {
     setPoReader(async () => ({ ...structuredClone(sample), poNumber: '45-00001' }));
     const r = (await send(admin)).body;
     expect(r.read.duplicateOf).toMatchObject({ poNo: '4500001' });
+    // 15 Dec: unique per customer — the same number read for another customer is not a duplicate.
+    fake.tables.customers.push({ ...structuredClone(fake.tables.customers[0]), id: 'CUS-002', name: 'Other Pumps Ltd', gst: null });
+    setPoReader(async () => ({ ...structuredClone(sample), customer: 'Other Pumps Ltd', poNumber: '45-00001' }));
+    expect((await send(admin)).body.read).toMatchObject({ customer: { id: 'CUS-002' }, duplicateOf: null });
     const save = await request(app).post('/api/sale-orders').set(admin).send({ customerId: 'CUS-001', poNo: '45-00001', dueDate: '2026-12-31', source: 'uploaded', file: r.file,
       lines: [{ itemCode: 'DEMO-PRD-001', qty: 25 }] });
     expect(save.status).toBe(201);

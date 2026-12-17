@@ -32,10 +32,16 @@ export function makeFakeDb() {
       { id: 'STG-003', name: 'CNC machining', category: 'machining', can_qc_after: true, sort_order: 3, version: 1 },
     ],
     products: [
-      { id: 'PT-0001', part_no: 'DEMO-PRD-001', name: 'Demo Product 1', material: 'SS316', type: 'single', uom: 'Nos', weight: null, hsn: null, customer_drawing_no: null, suru_drawing_no: null, routing_id: null, status: 'active', aliases: [], dims: {}, documents: [], history: [], extra: {}, has_bom: false, has_drawing: false, version: 1 },
-      { id: 'PT-0002', part_no: 'DEMO-PRD-002', name: 'Demo Product 2', material: 'EN8', type: 'single', uom: 'Nos', weight: null, hsn: null, customer_drawing_no: 'C-22', suru_drawing_no: null, routing_id: null, status: 'active', aliases: [], dims: {}, documents: [], history: [], extra: {}, has_bom: false, has_drawing: true, version: 1 },
+      { id: 'PT-0001', part_no: 'DEMO-PRD-001', name: 'Demo Product 1', material: 'SS316', type: 'single', uom: 'Nos', weight: null, hsn: null, customer_drawing_no: null, suru_drawing_no: null, routing_id: null, status: 'active', aliases: [], dims: {}, documents: [], history: [], extra: {}, has_bom: true, has_drawing: false, version: 1 },
+      { id: 'PT-0002', part_no: 'DEMO-PRD-002', name: 'Demo Product 2', material: 'EN8', type: 'single', uom: 'Nos', weight: null, hsn: null, customer_drawing_no: 'C-22', suru_drawing_no: null, routing_id: null, status: 'active', aliases: [], dims: {}, documents: [], history: [], extra: {}, has_bom: true, has_drawing: true, version: 1 },
     ],
-    bom_entries: [],
+    // 15 Dec: production needs a BOM, so the demo products come with one (products tests start from none).
+    bom_entries: [
+      { id: 'BOM-0001', part_no: 'DEMO-PRD-001', name: 'Demo Product 1', description: 'Demo Product 1 from SS316 round', part_type: 'single', base_material: 'SS316', wastage_pct: 0, rate: null, route: [], vendor: null, rm_supply: null,
+        dimensions: { text: '', finished: {} }, materials: [{ stockItemId: 'STK-0001', partNo: 'RM-SS316-RND-40', qtyPerPiece: 0.5, unit: 'kg', type: 'SS316' }], components: [], consumables: [], revision: 'REV.01', revision_history: [], extra: {}, version: 1 },
+      { id: 'BOM-0002', part_no: 'DEMO-PRD-002', name: 'Demo Product 2', description: 'Demo Product 2 from EN8 round', part_type: 'single', base_material: 'EN8', wastage_pct: 0, rate: null, route: [], vendor: null, rm_supply: null,
+        dimensions: { text: '', finished: {} }, materials: [{ stockItemId: 'STK-0002', partNo: 'RM-EN8-RND-25', qtyPerPiece: 0.2, unit: 'kg', type: 'EN8' }], components: [], consumables: [], revision: 'REV.01', revision_history: [], extra: {}, version: 1 },
+    ],
     routings: [],
     rm_stock: [
       { id: 'STK-0001', part_no: 'RM-SS316-RND-40', name: 'SS316 round 40', material: 'SS316', grade: 'SS316', shape: 'Round', size: '40', size_unit: 'mm', uom: 'kg', min_qty: 50, max_qty: 500, version: 1 },
@@ -101,8 +107,12 @@ export function makeFakeDb() {
   };
   let tick = 0;
   tables.products.forEach((r) => derive('products', r));
+  tables.bom_entries.forEach((r) => derive('bom_entries', r));
   tables.po_items.forEach((r) => derive('po_items', r));
 
+  // 025: an in-house order needs a BOM with raw material before production starts (assemblies and vendor-supplied RM excepted).
+  const bomOf = (code: string) => tables.bom_entries.find((b) => b.code_norm === normCode(code) && ((b.materials ?? []).length > 0 || b.part_type === 'assembly'));
+  const needsBom = (o: Row) => !(o.part_type === 'assembly' || (o.mfg_type === 'outsourced' && o.rm_supply === 'vendor'));
   const log = (order_id: string | null, stage: string | null, status: string, notes: string | null) => tables.activity_log.push({ at: new Date(Date.now() + tables.activity_log.length).toISOString(), by_name: 'Test', order_id, stage, status, notes });
   const advance = (o: Row, seq: number, good: number) => {
     const nxt = tables.order_stages.find((x) => x.order_id === o.id && x.seq === seq + 1);
@@ -342,9 +352,9 @@ export function makeFakeDb() {
         if (p.dueDate < poDate) return refuse('INVALID', 'Due date cannot be before the PO date.');
         const lines = (p.lines ?? []) as Row[];
         if (!lines.length) return refuse('INVALID', 'Add at least one line item.');
-        const dupOf = tables.purchase_orders.filter((x) => normCode(x.po_no) === normCode(no) && !x.is_re_received)
+        const dupOf = tables.purchase_orders.filter((x) => normCode(x.po_no) === normCode(no) && x.customer_id === cust.id && !x.is_re_received)
           .find((x) => { const its = tables.po_items.filter((i) => i.po_id === x.id); return !its.length || its.some((i) => i.status !== 'discarded'); });
-        if (dupOf && src === 'manual') return refuse('DUPLICATE_PO', `PO ${no} already exists in the system. If this is an updated/resent version, upload it as a PDF instead — that goes to the Re-received section for review.`);
+        if (dupOf && src === 'manual') return refuse('DUPLICATE_PO', `PO ${no} already exists for ${cust.name}. If this is an updated/resent version, upload it as a PDF instead — that goes to the Re-received section for review.`);
         const lno = (l: Row, i: number) => (l.lineNo ? Number(l.lineNo) : (i + 1) * 10);
         const missing = lines.map((l, i) => (String(l.itemCode ?? '').trim() ? null : lno(l, i))).filter((x) => x != null);
         if (missing.length) return refuse('INVALID', `Item code is required for line item${missing.length > 1 ? 's' : ''}: ${missing.join(', ')}.`);
@@ -462,10 +472,13 @@ export function makeFakeDb() {
         log(null, 'Production queue', 'queue_reordered', ids.slice(0, 5).join(', '));
         return { data: null, error: null };
       }
+      if (name === 'codes_without_bom') return { data: ((args.p_codes ?? []) as string[]).filter((c) => !bomOf(c)), error: null };
       if (name === 'start_production') {
         const o = order(args.p_order_id); if (!o) return refuse('NOT_FOUND', 'Order not found.');
         if (!planner && !can(me, 'prodqueue')) return refuse('NOT_ALLOWED', 'Only production roles can start production.');
         if (o.extra.rm_issued) return refuse('ALREADY_STARTED', 'Raw material has already been issued for this order.');
+        if (o.waiting_on_rm) return refuse('WAITING_ON_RM', `Order ${o.id} is waiting for raw material. Procurement must confirm the RM first (BR-MFG-016 / BR-PROC-007).`);
+        if (needsBom(o) && !bomOf(o.customer_item_no)) return refuse('NO_BOM', `No bill of material for ${o.customer_item_no}. Production cannot start until PPC adds the BOM (Product data).`);
         const short = o.extra.sim_short as number | undefined;
         if (short && args.p_mode === 'normal') return refuse('RM_SHORTFALL', `Raw material supports only ${o.mfg_qty - short} of ${o.mfg_qty}. Choose Hold, Start partial or Override.`);
         if (short && args.p_mode === 'hold') { o.extra = { ...o.extra, held_from: o.status, hold_reason: args.p_reason }; o.status = 'on_hold'; return { data: { mode: 'hold' }, error: null }; }
@@ -473,6 +486,7 @@ export function makeFakeDb() {
         if (short && args.p_mode === 'partial') {
           linked = `ORD-${String(++counters.ORD).padStart(5, '0')}`;
           tables.orders.push({ ...structuredClone(o), id: linked, qty: short, mfg_qty: short, fg_qty: 0, status: 'awaiting_rm', waiting_on_rm: true, linked_from_order: o.id, extra: {} });
+          tables.order_stages.filter((x) => x.order_id === o.id).forEach((x) => tables.order_stages.push({ ...structuredClone(x), id: `${x.id}-${linked}`, order_id: linked, status: 'Pending', qty_in: x.seq === 1 ? short : 0, version: 1 }));
           o.mfg_qty -= short; const first = tables.order_stages.find((x) => x.order_id === o.id && x.seq === 1); if (first) first.qty_in = o.mfg_qty;
         }
         o.extra = { ...o.extra, rm_issued: true, rm_issue_mode: args.p_mode }; o.prod_started = true; log(o.id, 'Production start', 'rm_issued', args.p_mode);
@@ -568,7 +582,7 @@ export function makeFakeDb() {
         o.extra = { ...o.extra, pending_rework: pend - Number(args.p_qty) };
         if (args.p_action === 'scrap') return { data: null, error: null };
         const nid = `ORD-${String(++counters.ORD).padStart(5, '0')}`;
-        tables.orders.push({ ...structuredClone(o), id: nid, qty: Number(args.p_qty), mfg_qty: Number(args.p_qty), fg_qty: 0, status: 'accepted', linked_from_order: o.id, extra: { kind: 'rework' } });
+        tables.orders.push({ ...structuredClone(o), id: nid, qty: Number(args.p_qty), mfg_qty: Number(args.p_qty), fg_qty: 0, status: 'accepted', linked_from_order: o.id, extra: { kind: 'rework', rm_issued: false } });
         (args.p_stages ?? []).forEach((x: Row, i: number) => tables.order_stages.push({ id: `OST-R${i}${nid}`, order_id: nid, seq: i + 1, stage_name: x.stage_name, type: x.type ?? 'inhouse', status: 'Pending', qc_after: !!x.qc_after, qc_status: null, qty_in: i === 0 ? Number(args.p_qty) : 0, qty_good: 0, qty_rejected: 0, qty_rework: 0 }));
         return { data: nid, error: null };
       }
@@ -666,6 +680,7 @@ export function makeFakeDb() {
         if (name === 'confirm_dispatch') {
           if (d.status !== 'draft') return refuse('BAD_STATE', `This dispatch is already ${d.status}.`);
           if (!d.invoice_no) return refuse('NO_INVOICE', 'Enter the invoice number before dispatching.');
+          if (!(d.documents ?? []).length) return refuse('NO_DOCUMENTS', 'Upload the dispatch documents (invoice, delivery challan) before confirming the dispatch.');
           for (const l of lines) {
             const o = order(l.order_id)!; const b = fgBal(o.customer_item_no);
             if (b.on_hand < l.qty) return refuse('FG_SHORT', `Only ${b.on_hand} in finished goods for ${o.customer_item_no}.`);

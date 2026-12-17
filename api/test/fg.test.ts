@@ -48,25 +48,28 @@ describe('dispatch', () => {
     r = (await request(app).get('/api/dispatches/ready').set(admin)).body[0];
     expect(r).toMatchObject({ canShip: 20, waitingRelease: 0 });
   });
-  it('DS2 draft → invoice needed → confirm (part) → stock out, order part-dispatched → freeze needs documents', async () => {
+  it('DS2 draft → invoice and documents needed → confirm (part) → stock out, order part-dispatched → freeze', async () => {
     await acceptFromFg(); await request(app).post('/api/qc/inspect').set(qi).send({ checkpoint: 'fg_release', subjectId: 'ORD-00001', passed: 20 });
     const id = (await request(app).post('/api/dispatches').set(admin).send({ lines: [{ orderId: 'ORD-00001', qty: 12 }], vehicleNo: 'MH15 AB 1234' })).body.id;
     expect((await request(app).get('/api/dispatches/ready').set(admin)).body[0]).toMatchObject({ onDraft: 12, canShip: 8 });
     expect((await request(app).post(`/api/dispatches/${id}/confirm`).set(admin)).body.error.code).toBe('no_invoice');
     const d = (await request(app).get('/api/dispatches').set(admin)).body[0];
     expect((await request(app).put(`/api/dispatches/${id}`).set(admin).send({ invoiceNo: 'INV-501', invoiceDate: '2026-12-10', vehicleNo: 'MH15 AB 1234', version: d.version })).status).toBe(200);
+    // 15 Dec decision: documents are needed to CONFIRM a dispatch, not only to freeze it.
+    const nd = await request(app).post(`/api/dispatches/${id}/confirm`).set(admin);
+    expect(nd.status).toBe(400); expect(nd.body.error).toMatchObject({ code: 'no_documents', message: 'Upload the dispatch documents (invoice, delivery challan) before confirming the dispatch.' });
+    const d1 = (await request(app).get('/api/dispatches').set(admin)).body[0];
+    await request(app).put(`/api/dispatches/${id}`).set(admin).send({ invoiceNo: 'INV-501', documents: [{ name: 'INV-501.pdf' }], version: d1.version });
     expect((await request(app).post(`/api/dispatches/${id}/confirm`).set(admin)).status).toBe(204);
     expect((await request(app).get('/api/fg').set(admin)).body[0]).toMatchObject({ onHand: 28, reserved: 18 });
     expect((await request(app).get(`/api/orders/ORD-00001`).set(admin)).body).toMatchObject({ status: 'partially_dispatched', qtyDispatched: 12 });
-    expect((await request(app).post(`/api/dispatches/${id}/freeze`).set(admin)).body.error.code).toBe('no_documents');
-    const d2 = (await request(app).get('/api/dispatches').set(admin)).body[0];
-    await request(app).put(`/api/dispatches/${id}`).set(admin).send({ invoiceNo: 'INV-501', documents: [{ name: 'INV-501.pdf' }], version: d2.version });
     expect((await request(app).post(`/api/dispatches/${id}/freeze`).set(admin)).status).toBe(204);
     expect((await request(app).post(`/api/dispatches/${id}/reverse`).set(admin).send({ reason: 'x' })).body.error.code).toBe('frozen');
   });
   it('DS3 reverse a dispatched shipment returns stock; delete a draft', async () => {
     await acceptFromFg(); await request(app).post('/api/qc/inspect').set(qi).send({ checkpoint: 'fg_release', subjectId: 'ORD-00001', passed: 20 });
     const id = (await request(app).post('/api/dispatches').set(admin).send({ lines: [{ orderId: 'ORD-00001', qty: 20 }], invoiceNo: 'INV-9' })).body.id;
+    fake.tables.dispatches.find((x) => x.id === id)!.documents = [{ name: 'INV-9.pdf' }]; // needed to confirm (15 Dec)
     await request(app).post(`/api/dispatches/${id}/confirm`).set(admin);
     expect((await request(app).post(`/api/dispatches/${id}/reverse`).set(admin).send({})).body.error.field).toBe('reason');
     expect((await request(app).post(`/api/dispatches/${id}/reverse`).set(admin).send({ reason: 'Wrong vehicle' })).status).toBe(204);

@@ -13,6 +13,7 @@ const staff = { Authorization: 'Bearer tok-staff' };
 const pm = { Authorization: 'Bearer tok-pm' };
 beforeEach(() => {
   fake = makeFakeDb(); setDbFactory(fake.factory);
+  fake.tables.bom_entries.length = 0; // these tests create the first BOM themselves
   // A Production Manager: has Product data, but BR-BOM-001 keeps BOMs to Admin and PPC.
   fake.tables.staff.push({ id: 'ST-020', name: 'Demo PM', role: 'prodmgr', stages: [], active: true, token: 'tok-pm', version: 1 });
   fake.tables.role_permissions.push({ role: 'prodmgr', area: 'productdata', allowed: true });
