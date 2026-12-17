@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import request from 'supertest';
 import { buildApp } from '../src/app.js';
 import { setDbFactory } from '../src/lib/supabase.js';
-import { matchCustomer, setPoReader, toIso, type ReadPo } from '../src/routes/poread.js';
+import { matchCustomer, pickAnswer, setPoReader, toIso, type ReadPo } from '../src/routes/poread.js';
 import { makeFakeDb } from './fakeDb.js';
 
 const app = buildApp();
@@ -23,6 +23,11 @@ const send = (h: Record<string, string>, name = 'KSB PO.pdf', body = Buffer.from
   request(app).post(`/api/po-read?name=${encodeURIComponent(name)}`).set(h).set('Content-Type', 'application/octet-stream').send(body);
 
 describe('PO reading', () => {
+  it('PR0 takes the tool call, or a JSON answer in text; refuses anything else', () => {
+    expect(pickAnswer([{ type: 'text', text: 'ok' }, { type: 'tool_use', input: { customer: 'A', poNumber: '1', items: [] } }]).customer).toBe('A');
+    expect(pickAnswer([{ type: 'text', text: 'Here it is:\n```json\n{"customer":"B","poNumber":"2","items":[{"itemCode":"X","description":"d","qty":1}]}\n```' }]).items).toHaveLength(1);
+    expect(() => pickAnswer([{ type: 'text', text: 'Sorry, I cannot read this.' }])).toThrow(/could not be read/);
+  });
   it('PR1 reads the PO, keeps the file, matches customer / products / history, cleans dates and units', async () => {
     const r = await send(admin);
     expect(r.status).toBe(200);

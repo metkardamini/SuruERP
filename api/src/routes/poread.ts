@@ -74,8 +74,10 @@ const claudeReader: PoReader = async ({ data, mediaType }) => {
       headers: { 'content-type': 'application/json', 'x-api-key': key, 'anthropic-version': '2023-06-01' },
       body: JSON.stringify({
         model: process.env.ANTHROPIC_MODEL || 'claude-sonnet-5-5', max_tokens: 8000, system: SYSTEM,
-        tools: [TOOL], tool_choice: { type: 'tool', name: TOOL.name },
-        messages: [{ role: 'user', content: [block, { type: 'text', text: 'Read this purchase order and record every line item.' }] }],
+        // Some models refuse a forced tool_choice, so the tool is offered (auto) and the instructions ask for it;
+        // a plain JSON answer is accepted too.
+        tools: [TOOL],
+        messages: [{ role: 'user', content: [block, { type: 'text', text: 'Read this purchase order and record every line item by calling the record_purchase_order tool. If you cannot call the tool, reply with only the same fields as one JSON object.' }] }],
       }),
       signal: AbortSignal.timeout(110_000),
     });
@@ -84,10 +86,19 @@ const claudeReader: PoReader = async ({ data, mediaType }) => {
   }
   const json = (await res.json().catch(() => null)) as { content?: { type: string; input?: unknown }[]; error?: { message?: string } } | null;
   if (!res.ok) throw new ApiError(502, 'ai_failed', `PO reading failed (${json?.error?.message ?? res.status}). Fill in the details by hand — the file is still attached.`);
-  const use = json?.content?.find((c) => c.type === 'tool_use');
-  if (!use?.input) throw new ApiError(502, 'ai_failed', 'The PO could not be read automatically. Fill in the details by hand — the file is still attached.');
-  return use.input as ReadPo;
+  return pickAnswer(json?.content ?? []);
 };
+/** The tool call's input, or else a JSON object in the text answer (```json fences allowed). */
+export function pickAnswer(content: { type: string; input?: unknown; text?: string }[]): ReadPo {
+  const use = content.find((c) => c.type === 'tool_use' && c.input);
+  if (use) return use.input as ReadPo;
+  const text = content.filter((c) => c.type === 'text').map((c) => c.text ?? '').join('\n');
+  const start = text.indexOf('{'); const end = text.lastIndexOf('}');
+  if (start >= 0 && end > start) {
+    try { const o = JSON.parse(text.slice(start, end + 1)) as ReadPo; if (o && Array.isArray(o.items)) return o; } catch { /* fall through */ }
+  }
+  throw new ApiError(502, 'ai_failed', 'The PO could not be read automatically. Fill in the details by hand — the file is still attached.');
+}
 let reader: PoReader = claudeReader;
 /** Tests replace the reader. */
 export const setPoReader = (r: PoReader | null) => { reader = r ?? claudeReader; };
