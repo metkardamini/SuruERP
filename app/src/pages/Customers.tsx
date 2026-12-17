@@ -3,15 +3,19 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 
+import type { FileRef } from '../lib/api';
+import { FileDrop } from '../components/Files';
+import { CustomerLogo } from '../components/CustomerLogo';
 export type Customer = {
   id: string; name: string; code: string; gst: string; pan: string; address: string; shipAddress: string;
   contact: string; phone: string; email: string; terms: string; creditLimit: number | null; active: boolean; version: number;
+  logo?: FileRef | null; logoUrl?: string | null;
 };
 type Form = Omit<Customer, 'id' | 'version' | 'creditLimit'> & { creditLimit: string };
-const EMPTY: Form = { name: '', code: '', gst: '', pan: '', address: '', shipAddress: '', contact: '', phone: '', email: '', terms: '', creditLimit: '', active: true };
+const EMPTY: Form = { name: '', code: '', gst: '', pan: '', address: '', shipAddress: '', contact: '', phone: '', email: '', terms: '', creditLimit: '', active: true, logo: null };
 const TERMS = ['Advance', 'Net 15 days', 'Net 30 days', 'Net 45 days', 'Net 60 days', 'Net 90 days'];
 const toBody = (c: Customer | Form, extra: Partial<Form> = {}) => {
-  const f = { ...c, ...extra } as Form & { creditLimit: string | number | null };
+  const f = { ...c, ...extra, logoUrl: undefined } as Form & { creditLimit: string | number | null };
   const cl = f.creditLimit == null ? '' : String(f.creditLimit).replace(/,/g, '').trim();
   return { ...f, creditLimit: cl === '' ? null : Number(cl) };
 };
@@ -58,7 +62,7 @@ export function Customers() {
           <div key={c.id} className="cus-card" style={c.active ? undefined : { opacity: 0.55 }}>
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
               <div style={{ flex: 1 }}>
-                <div style={{ fontSize: 13, fontWeight: 700 }}>{c.name} <span className="badge">{c.active ? 'Active' : 'Inactive'}</span> <span className="badge">{c.id}</span></div>
+                <div style={{ fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}><CustomerLogo id={c.id} name={c.name} size={30} />{c.name} <span className="badge">{c.active ? 'Active' : 'Inactive'}</span> <span className="badge">{c.id}</span></div>
                 <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>{c.gst || 'No GST'} · {c.phone || '—'} · {c.contact || '—'}</div>
                 <div style={{ fontSize: 11, color: '#888', marginTop: 1 }}>📍 {c.address || '—'}</div>
                 {shipDiff && <div style={{ fontSize: 11, color: '#888', marginTop: 1 }}>🚚 Ship to: {c.shipAddress}</div>}
@@ -82,6 +86,7 @@ export function Customers() {
 function CustomerForm({ initial, onClose, onSaved }: { initial: Customer | null; onClose: () => void; onSaved: () => void }) {
   const [f, setF] = useState<Form>(initial ? { ...initial, creditLimit: initial.creditLimit == null ? '' : String(initial.creditLimit) } : EMPTY);
   const [sameShip, setSameShip] = useState(!initial || initial.shipAddress === initial.address);
+  const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [err, setErr] = useState<{ msg: string; field?: string } | null>(null);
   const qc = useQueryClient();
   const save = useMutation({
@@ -101,6 +106,13 @@ function CustomerForm({ initial, onClose, onSaved }: { initial: Customer | null;
           <div className={fg('name')}><label>Customer name <span className="req">*</span></label><input aria-label="Customer name" value={f.name} onChange={set('name')} placeholder="e.g. KSB — Pimpri Plant" /></div>
           <div className="fg"><label>Customer code</label><input aria-label="Customer code" value={f.code} onChange={set('code')} placeholder="e.g. CUS-KSB-PMP-001" /></div>
         </div>
+        <div className={fg('logo')}><label>Customer logo</label>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            {f.logo ? <><img src={logoPreview ?? initial?.logoUrl ?? ''} alt="Customer logo" style={{ width: 56, height: 56, objectFit: 'contain', border: '1px solid #E5E5EA', borderRadius: 8, background: '#fff', padding: 3 }} />
+              <span style={{ fontSize: 12 }}>{f.logo.name}</span><button type="button" className="btn sm" onClick={() => { setF({ ...f, logo: null }); setLogoPreview(null); }}>Remove</button></>
+              : <div style={{ flex: 1 }}><FileDrop kind="logo" entity={initial?.id ?? (f.name || 'new-customer')} multiple={false} accept="image/png,image/jpeg,image/webp" label="Upload logo (PNG, JPG or WEBP) — shown on every PO of this customer"
+                onUploaded={(x) => setF((cur) => ({ ...cur, logo: x }))} onPicked={(file) => setLogoPreview(URL.createObjectURL(file))} /></div>}
+          </div></div>
         <div className="fg" style={{ background: '#F8F8FA', borderRadius: 9, padding: '8px 12px', marginBottom: '.6rem', fontSize: 11, color: '#888' }}>
           <i className="ti ti-info-circle" /> Each plant/location should be a separate customer entry (e.g. "KSB — Pimpri Plant" and "KSB — Chennai Plant"). Invoice, dispatch challan, and GRN will use this customer's details directly.
         </div>

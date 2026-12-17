@@ -91,3 +91,23 @@ describe('my PIN', () => {
     expect(fake.pins['ST-003']).toBe('2580');
   });
 });
+
+describe('customer logo', () => {
+  it('LG1 logo saved on the customer, listed with a short-lived link; non-images refused; removable', async () => {
+    const png = Buffer.from([0x89, 0x50, 0x4e, 0x47]);
+    const logo = (await request(app).post('/api/files?kind=logo&entity=CUS-001&name=ksb.png').set(admin).set('Content-Type', 'application/octet-stream').send(png)).body;
+    const cur = (await request(app).get('/api/customers').set(admin)).body.find((c: any) => c.id === 'CUS-001');
+    const body = { ...cur, creditLimit: cur.creditLimit, version: cur.version };
+    delete body.id; delete body.logoUrl; body.gst = '27AAACK1234A1Z5'; body.phone = '9876543210';
+    expect((await request(app).put('/api/customers/CUS-001').set(admin).send({ ...body, logo: { ...logo, type: 'application/pdf' } })).body.error.field).toBe('logo');
+    expect((await request(app).put('/api/customers/CUS-001').set(admin).send({ ...body, logo })).status).toBe(200);
+    let c = (await request(app).get('/api/customers').set(staff)).body.find((x: any) => x.id === 'CUS-001');
+    expect(c.logo.name).toBe('ksb.png');
+    expect(c.logoUrl).toContain('/_fake-storage/file?key=');
+    expect((await request(app).put('/api/customers/CUS-001').set(admin).send({ ...body, logo: undefined, version: c.version })).status).toBe(200);
+    c = (await request(app).get('/api/customers').set(admin)).body.find((x: any) => x.id === 'CUS-001');
+    expect(c.logo.name).toBe('ksb.png');
+    expect((await request(app).put('/api/customers/CUS-001').set(admin).send({ ...body, logo: null, version: c.version })).status).toBe(200);
+    expect((await request(app).get('/api/customers').set(admin)).body.find((x: any) => x.id === 'CUS-001').logoUrl).toBeNull();
+  });
+});

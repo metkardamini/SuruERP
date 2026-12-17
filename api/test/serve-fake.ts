@@ -35,8 +35,24 @@ server.use('/_fake-storage', (req, res, next) => {
   next();
 });
 server.put('/_fake-storage/upload', express.raw({ type: () => true, limit: '25mb' }), (req, res) => {
-  const ok = fake.putSigned(String(req.query.token ?? ''), req.body as Buffer, req.get('content-type'));
+  // the browser sends multipart form data (as Supabase expects): keep only the file part, like Storage does
+  let body = req.body as Buffer; let type = req.get('content-type');
+  const m = /multipart\/form-data;\s*boundary=(.+)$/i.exec(type ?? '');
+  if (m) {
+    const sep = Buffer.from('--' + m[1]);
+    const parts: Buffer[] = []; let at = body.indexOf(sep);
+    while (at >= 0) { const next = body.indexOf(sep, at + sep.length); if (next < 0) break; parts.push(body.subarray(at + sep.length + 2, next - 2)); at = next; }
+    const file = parts.find((x) => /filename=/i.test(x.subarray(0, x.indexOf('\r\n\r\n')).toString()));
+    if (file) { const head = file.subarray(0, file.indexOf('\r\n\r\n')).toString(); body = file.subarray(file.indexOf('\r\n\r\n') + 4); type = /content-type:\s*([^\r\n]+)/i.exec(head)?.[1] ?? type; }
+  }
+  const ok = fake.putSigned(String(req.query.token ?? ''), body, type);
   res.status(ok ? 200 : 400).json(ok ? { Key: 'ok' } : { error: 'invalid token' });
+});
+// Stand-in for a signed download link: serves the stored file (customer logos in <img>).
+server.get('/_fake-storage/file', (req, res) => {
+  const f = fake.files.get(String(req.query.key ?? ''));
+  if (!f) return res.status(404).end();
+  res.set({ 'Content-Type': f.type ?? 'application/octet-stream', 'Access-Control-Allow-Origin': '*' }).send(f.body);
 });
 server.use(buildApp());
 server.listen(port, () => console.log(`fake-db API on :${port}`));

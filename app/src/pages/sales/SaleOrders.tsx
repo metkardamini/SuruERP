@@ -8,6 +8,7 @@ import { UploadPo } from './UploadPo';
 import { AddPo } from './AddPo';
 import { AskReason, EditContact, PoDiff, StatusBadge, displayStatus, useUndo } from './PoDialogs';
 import { type Po, type PoLine, ORDER_STATUS, fmtD } from './types';
+import { CustomerLogo } from '../../components/CustomerLogo';
 
 type View = 'all' | 'pending' | 'accepted' | 'discussing' | 'history';
 type Pair = { po: Po; line: PoLine; status: string };
@@ -86,7 +87,7 @@ export function SaleOrders() {
             <table className="tbl" id="discarded-table" style={{ minWidth: 900 }}>
               <thead><tr><th>Customer</th><th>PO number</th><th>Item code</th><th>Description</th><th>Qty</th><th>Reason</th><th>Discarded</th><th /></tr></thead>
               <tbody>{discarded.map(({ po, line }) => (
-                <tr key={line.id}><td>{po.customer}</td><td><Link className="mono" to={`/sale-orders/${po.id}`}>{po.poNo}</Link></td><td className="mono">{line.itemCode}</td><td>{line.description || '—'}</td>
+                <tr key={line.id}><td><span style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}><CustomerLogo id={po.customerId} name={po.customer} size={22} />{po.customer}</span></td><td><Link className="mono" to={`/sale-orders/${po.id}`}>{po.poNo}</Link></td><td className="mono">{line.itemCode}</td><td>{line.description || '—'}</td>
                   <td>{line.qty} {line.unit}</td><td style={{ fontSize: 12, color: '#791F1F' }}>Discarded: {line.discardReason ?? '—'}</td><td style={{ fontSize: 11.5 }}>{fmtD(line.discardedAt)}{line.discardedBy ? ` · ${line.discardedBy}` : ''}</td>
                   <td><button className="btn sm" disabled={undo.isPending} onClick={() => undo.mutate(line)}><i className="ti ti-arrow-back-up" /> Undo</button></td></tr>))}</tbody>
             </table>
@@ -147,7 +148,7 @@ function Section({ id, title, hint, pairs, empty, ...act }: { id: string; title?
             {idx === 0 && <>
               <td rowSpan={g.items.length} style={{ verticalAlign: 'top', whiteSpace: 'nowrap' }}><StatusBadge status={g.status} /></td>
               <td rowSpan={g.items.length} style={{ verticalAlign: 'top' }}>
-                <div style={{ fontWeight: 700, fontSize: 13 }}>{g.po.customer} <span style={{ fontWeight: 400, color: 'var(--ink-faint)', fontSize: 11.5 }}>({g.po.lines.length} line item{g.po.lines.length !== 1 ? 's' : ''})</span>
+                <div style={{ fontWeight: 700, fontSize: 13 }}><span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}><CustomerLogo id={g.po.customerId} name={g.po.customer} size={26} />{g.po.customer}</span> <span style={{ fontWeight: 400, color: 'var(--ink-faint)', fontSize: 11.5 }}>({g.po.lines.length} line item{g.po.lines.length !== 1 ? 's' : ''})</span>
                   {days != null && !['accepted', 'dispatched'].includes(g.status) && (days < 0 ? <span className="badge red" style={{ marginLeft: 6 }}>Overdue {-days}d</span> : <span className="badge" style={{ marginLeft: 6, background: '#fff', color: '#185FA5', borderColor: '#B5D4F4' }}>Due {days}d</span>)}
                   {g.po.isReReceived && <span className="badge" role="button" title="Compare with the earlier copy" onClick={() => act.onDiff(g.po.id)} style={{ marginLeft: 6, background: '#fff', color: '#6B2FA0', borderColor: '#D9B8F0', cursor: 'pointer' }}>Re-received · compare</span>}</div>
                 <div style={{ fontSize: 11, color: 'var(--ink-faint)', marginTop: 2 }}>{fmtD(g.po.poDate)} → {fmtD(g.po.dueDate)}</div>

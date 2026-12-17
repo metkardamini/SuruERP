@@ -3,8 +3,8 @@ import { fmtSize, openFile, uploadFile, type FileKind, type FileRef } from '../l
 import { useToast } from '../lib/toast';
 
 /** A drop zone / picker that uploads files and hands back their references. */
-export function FileDrop({ kind, entity, onUploaded, accept, multiple = true, label }: {
-  kind: FileKind; entity: string; onUploaded: (f: FileRef) => void; accept?: string; multiple?: boolean; label?: string;
+export function FileDrop({ kind, entity, onUploaded, onPicked, accept, multiple = true, label }: {
+  kind: FileKind; entity: string; onUploaded: (f: FileRef) => void; onPicked?: (f: File) => void; accept?: string; multiple?: boolean; label?: string;
 }) {
   const toast = useToast();
   const input = useRef<HTMLInputElement>(null);
@@ -14,7 +14,7 @@ export function FileDrop({ kind, entity, onUploaded, accept, multiple = true, la
     if (!list?.length) return;
     for (const f of Array.from(list)) {
       setBusy((n) => n + 1);
-      try { onUploaded(await uploadFile(kind, entity, f)); } catch (e) { toast((e as Error).message, 'warn'); } finally { setBusy((n) => n - 1); }
+      try { const ref = await uploadFile(kind, entity, f); onPicked?.(f); onUploaded(ref); } catch (e) { toast((e as Error).message, 'warn'); } finally { setBusy((n) => n - 1); }
     }
     if (input.current) input.current.value = '';
   };

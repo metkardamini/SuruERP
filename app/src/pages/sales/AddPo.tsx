@@ -5,6 +5,7 @@ import { api, ApiError, openFile, type FileRef } from '../../lib/api';
 import { normCode } from '../../lib/normCode';
 import { useToast } from '../../lib/toast';
 import type { Po } from './types';
+import { CustomerLogo } from '../../components/CustomerLogo';
 
 type Customer = { id: string; name: string; active: boolean };
 type Product = { code: string; name: string; uom: string };
@@ -77,7 +78,8 @@ export function AddPo({ onClose, read, file, problem }: { onClose: () => void; r
         {uploaded && <UploadBanner read={read ?? null} file={file ?? null} problem={problem ?? null} customerId={f.customerId} onPick={(id) => setF({ ...f, customerId: id })} />}
         <div className="fr2">
           <div className={fg('customerId')}><label>Customer <span className="req">*</span></label>
-            <select aria-label="Customer" value={f.customerId} onChange={(e) => setF({ ...f, customerId: e.target.value })}><option value="">Select customer...</option>{(customers.data ?? []).filter((c) => c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{f.customerId && <CustomerLogo id={f.customerId} name={(customers.data ?? []).find((c) => c.id === f.customerId)?.name ?? ''} size={34} />}
+            <select style={{ flex: 1 }} aria-label="Customer" value={f.customerId} onChange={(e) => setF({ ...f, customerId: e.target.value })}><option value="">Select customer...</option>{(customers.data ?? []).filter((c) => c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</select></div></div>
           <div className={fg('poNo')}><label>PO number <span className="req">*</span></label><input aria-label="PO number" placeholder="e.g. 4508063366" value={f.poNo} onChange={(e) => setF({ ...f, poNo: e.target.value })} /></div>
         </div>
         <div className="fr3">

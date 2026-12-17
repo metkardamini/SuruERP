@@ -857,6 +857,7 @@ export function makeFakeDb() {
         const token = `up-${uploads.size + 1}`; uploads.set(token, `${bucket}/${path}`);
         return { data: { signedUrl: `${process.env.FAKE_STORAGE_URL ?? 'http://localhost:8787'}/_fake-storage/upload?token=${token}`, token, path }, error: null };
       },
+      createSignedUrls: async (paths: string[], secs: number) => (!me ? err('JWT expired', 'PGRST301') : { data: paths.map((p) => ({ path: p, signedUrl: files.has(`${bucket}/${p}`) ? `${process.env.FAKE_STORAGE_URL ?? 'http://localhost:8787'}/_fake-storage/file?key=${encodeURIComponent(`${bucket}/${p}`)}&exp=${secs}` : null, error: files.has(`${bucket}/${p}`) ? null : 'Object not found' })), error: null }),
       createSignedUrl: async (path: string, secs: number) => (!me ? err('JWT expired', 'PGRST301') : files.has(`${bucket}/${path}`) ? { data: { signedUrl: `https://files.test/${bucket}/${path}?exp=${secs}` }, error: null } : err('Object not found', '404')),
     }) };
     return { rpc, from, storage } as unknown as Db;

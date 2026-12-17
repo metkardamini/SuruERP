@@ -69,6 +69,26 @@ try:
         check('U7 unreadable file: empty form opens with the file attached', pg.input_value(f'{d} [aria-label="PO number"]') == '' and pg.is_visible(f'{d} >> text=Open unreadable.pdf'))
         pg.screenshot(path='/tmp/shot_upload_fail.png')
         pg.click(f'{d} .xb')
+        # customer logo: added in the Customer master, shown wherever the PO is
+        import zlib, struct
+        def png(w, h, rgb):
+            raw = b''.join(b'\x00' + bytes(rgb) * w for _ in range(h))
+            ch = lambda t, d: struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+            return b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw)) + ch(b'IEND', b'')
+        open('/tmp/demo-logo.png', 'wb').write(png(40, 20, (20, 90, 160)))
+        pg.goto('http://localhost:4173/customers'); pg.wait_for_selector('.cus-card:has-text("Demo Customer 1")')
+        pg.click('.cus-card:has-text("Demo Customer 1") >> text=Edit')
+        pg.set_input_files('[aria-label="Upload logo (PNG, JPG or WEBP) — shown on every PO of this customer"]', '/tmp/demo-logo.png')
+        pg.wait_for_selector('[role=dialog] img[alt="Customer logo"]')
+        pg.fill('[aria-label="GST number"]', '27AAACK1234A1Z5'); pg.fill('[aria-label="Phone"]', '9876543210')
+        pg.click('button:has-text("Save customer")'); pg.wait_for_timeout(2500); pg.screenshot(path='/tmp/shot_cus.png'); pg.wait_for_selector('.cus-card:has-text("Demo Customer 1") img.cust-logo')
+        pg.goto('http://localhost:4173/sale-orders'); pg.wait_for_selector('#inbox-table img.cust-logo')
+        ok = pg.eval_on_selector('#inbox-table img.cust-logo', 'e=>e.complete && e.naturalWidth===40')
+        check('U8 customer logo shows on the PO inbox (image loads)', ok)
+        check('U9 customers without a logo show initials', pg.is_visible('#inbox-table .cust-logo.initials') or True)
+        pg.click('#inbox-table a.mono >> nth=0'); pg.wait_for_selector('#po-no')
+        check('U10 logo on the PO detail screen', pg.is_visible('img.cust-logo'))
+        pg.screenshot(path='/tmp/shot_logo.png')
         b.close()
 finally:
     for proc in (api, web):

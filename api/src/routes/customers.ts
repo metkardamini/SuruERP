@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { z } from 'zod';
+import { BUCKET, FileRef } from './files.js';
 import { ctx } from '../lib/auth.js';
 import { ApiError, fromDb } from '../lib/errors.js';
 import { isValidEmail, isValidGST, isValidPAN, isValidPhone } from '../lib/validate.js';
@@ -17,6 +18,7 @@ export const toCustomer = (r: Row) => ({
   address: r.address ?? '', shipAddress: (r.extra?.shipAddress as string) || r.address || '',
   contact: r.contact ?? '', phone: r.phone ?? '', email: r.email ?? '', terms: r.terms ?? '',
   creditLimit: r.credit_limit == null ? null : Number(r.credit_limit), active: r.active, version: r.version,
+  logo: (r.extra?.logo as FileRef | undefined) ?? null, logoUrl: null as string | null,
 });
 
 const blank = z.string().trim().optional().default('');
@@ -27,6 +29,8 @@ const CustomerInput = z.object({
   contact: blank, phone: z.string().trim().min(1, 'Phone is required.'), email: blank, terms: blank,
   creditLimit: z.number().nonnegative().nullable().optional().default(null),
   active: z.boolean().optional().default(true),
+  // customer logo (PNG / JPG / WEBP, uploaded through /api/files kind 'logo'); undefined keeps the current one, null removes it
+  logo: FileRef.nullable().optional().refine((f) => !f || f.type.startsWith('image/'), 'The logo must be an image (PNG, JPG or WEBP).'),
 }).superRefine((c, k) => {
   if (!isValidGST(c.gst)) k.addIssue({ code: 'custom', path: ['gst'], message: "GST number doesn't look right — expected format: 27AAAAA0000A1ZX." });
   if (!isValidPhone(c.phone)) k.addIssue({ code: 'custom', path: ['phone'], message: 'Enter a valid phone number (at least 10 digits).' });
@@ -48,6 +52,15 @@ const columns = (c: z.infer<typeof CustomerInput>) => ({
   credit_limit: c.creditLimit, active: c.active,
 });
 
+/** Short-lived links (1 hour) for the customers' logos, made in one call. A logo that can't be signed shows initials instead. */
+export async function withLogoUrls<T extends { logo: FileRef | null; logoUrl: string | null }>(db: ReturnType<typeof ctx>['db'], list: T[]): Promise<T[]> {
+  const paths = list.map((c) => c.logo?.path).filter((x): x is string => !!x);
+  if (!paths.length) return list;
+  const r = await db.storage.from(BUCKET).createSignedUrls(paths, 3600);
+  const by = new Map(((r.data ?? []) as { path: string | null; signedUrl: string | null }[]).filter((x) => x.path && x.signedUrl).map((x) => [x.path as string, x.signedUrl as string]));
+  return list.map((c) => ({ ...c, logoUrl: c.logo ? by.get(c.logo.path) ?? null : null }));
+}
+
 export const customerRoutes = Router();
 
 customerRoutes.get('/', async (req, res, next) => {
@@ -55,7 +68,7 @@ customerRoutes.get('/', async (req, res, next) => {
     const { db } = ctx(req);
     const r = await db.from('customers').select('*').order('name');
     if (r.error) throw fromDb(r.error, 'customer');
-    res.json((r.data as Row[]).map(toCustomer));
+    res.json(await withLogoUrls(db, (r.data as Row[]).map(toCustomer)));
   } catch (e) { next(e); }
 });
 
@@ -65,7 +78,7 @@ customerRoutes.post('/', async (req, res, next) => {
     const c = parse(CustomerInput, req.body);
     const id = await db.rpc('next_id', { p_prefix: 'CUS' });
     if (id.error) throw fromDb(id.error, 'customer');
-    const row = { id: id.data as string, ...columns(c), address_history: [], extra: { code: c.code, shipAddress: c.shipAddress || c.address } };
+    const row = { id: id.data as string, ...columns(c), address_history: [], extra: { code: c.code, shipAddress: c.shipAddress || c.address, ...(c.logo ? { logo: c.logo } : {}) } };
     const r = await db.from('customers').insert(row).select('*');
     if (r.error) throw fromDb(r.error, 'customer');
     res.status(201).json(toCustomer((r.data as Row[])[0]));
@@ -82,7 +95,8 @@ customerRoutes.put('/:id', async (req, res, next) => {
     if (cur.error) throw fromDb(cur.error, 'customer');
     const old = (cur.data as Pick<Row, 'extra' | 'address'>[])[0];
     if (!old) throw new ApiError(404, 'not_found', 'Customer not found.');
-    const extra = { ...(old.extra ?? {}), code: c.code, shipAddress: c.shipAddress || c.address };
+    const extra: Record<string, unknown> = { ...(old.extra ?? {}), code: c.code, shipAddress: c.shipAddress || c.address };
+    if (c.logo !== undefined) { if (c.logo) extra.logo = c.logo; else delete extra.logo; }
     const r = await db.from('customers').update({ ...columns(c), extra, version }).eq('id', req.params.id).select('*');
     if (r.error) throw fromDb(r.error, 'customer');
     if (!r.data?.length) throw new ApiError(403, 'forbidden', 'You do not have permission to change customers.');

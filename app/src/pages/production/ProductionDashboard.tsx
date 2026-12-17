@@ -5,6 +5,7 @@ import { useAuth } from '../../auth/AuthContext';
 import { useToast } from '../../lib/toast';
 import { type Order, type OrderDetail, STATUS_LABEL, STATUS_STYLE, fmtD, fmtDT, stageState } from './types';
 import { StageButtons, StartProduction } from './StageActions';
+import { CustomerLogo } from '../../components/CustomerLogo';
 
 type Track = 'inhouse' | 'outsourced' | 'partial' | 'rework' | 'ready';
 const ACTIVE = ['accepted', 'awaiting_rm', 'in_production', 'on_hold', 'awaiting_final_qc'];
@@ -85,7 +86,7 @@ export function ProductionDashboard() {
               return (
                 <tr key={o.id} style={{ cursor: 'pointer' }} onClick={() => setOpenId(o.id)}>
                   <td><div className="mono" style={{ fontWeight: 700, fontSize: 12 }}>{o.id}{o.express && <span className="badge" style={{ marginLeft: 6, background: '#FCEBEB', color: '#A32D2D', fontSize: 9.5 }}>Express</span>}</div>
-                    <div style={{ fontSize: 11, color: '#888' }}>{o.customer} · PO {o.poNo}</div><div style={{ fontSize: 10.5, color: late ? '#A32D2D' : '#888' }}>Due {fmtD(o.deliveryDate ?? o.dueDate)}{late ? ' · at risk' : ''}</div></td>
+                    <div style={{ fontSize: 11, color: '#888', display: 'flex', alignItems: 'center', gap: 5, marginTop: 2 }}><CustomerLogo name={o.customer} size={18} />{o.customer} · PO {o.poNo}</div><div style={{ fontSize: 10.5, color: late ? '#A32D2D' : '#888' }}>Due {fmtD(o.deliveryDate ?? o.dueDate)}{late ? ' · at risk' : ''}</div></td>
                   <td className="mono" style={{ fontSize: 11.5, fontWeight: 700 }}>{o.itemCode}</td>
                   <td style={{ fontSize: 12 }}>{o.description}</td>
                   <td><span className="badge" style={{ fontSize: 10, ...(o.mfgType === 'outsourced' ? { background: '#FFF3E0', color: '#854F0B' } : o.mfgType === 'fg' ? { background: '#EAF3DE', color: '#27500A' } : { background: '#E1F5EE', color: '#0F6E56' }) }}>{o.mfgType === 'outsourced' ? 'Outsourced' : o.mfgType === 'fg' ? 'From FG' : o.partType === 'assembly' ? 'Assembly' : 'In-house'}</span></td>
@@ -124,7 +125,7 @@ export function OrderWindow({ id, onClose }: { id: string; onClose: () => void }
   return (
     <div className="modal-bg open" role="dialog" aria-label="Order detail">
       <div className="modal" style={{ maxWidth: 820 }}>
-        <div className="mh"><div><span className="mt mono">{id}</span><div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>{o ? `${o.customer} · PO ${o.poNo} · ${o.itemCode} · ${o.description}` : 'Loading…'}</div></div><button className="xb" onClick={onClose}>✕</button></div>
+        <div className="mh"><div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>{o && <CustomerLogo name={o.customer} size={36} />}<div><span className="mt mono">{id}</span><div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>{o ? `${o.customer} · PO ${o.poNo} · ${o.itemCode} · ${o.description}` : 'Loading…'}</div></div></div><button className="xb" onClick={onClose}>✕</button></div>
         {d.error && <div className="serr show" role="alert">{(d.error as Error).message}</div>}
         {o && (
           <div style={{ maxHeight: '68vh', overflowY: 'auto', paddingRight: 4 }}>

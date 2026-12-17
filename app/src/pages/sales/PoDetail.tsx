@@ -7,6 +7,7 @@ import { AcceptLine } from './AcceptLine';
 import { AskReason, EditContact, PoDiff, StatusBadge, displayStatus, useUndo } from './PoDialogs';
 import { LineActions, Production } from './SaleOrders';
 import { type Po, type PoLine, fmtD } from './types';
+import { CustomerLogo } from '../../components/CustomerLogo';
 
 const money = (n: number | null) => (n == null ? '—' : '₹' + n.toLocaleString('en-IN', { maximumFractionDigits: 2 }));
 
@@ -39,11 +40,11 @@ export function PoDetail() {
       <Back />
       <div className="panel" style={{ padding: 16, marginBottom: 12 }}>
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, flexWrap: 'wrap' }}>
-          <div>
+          <div style={{ display: 'flex', gap: 12, alignItems: 'center' }}><CustomerLogo id={po.customerId} name={po.customer} size={48} /><div>
             <div style={{ fontSize: 18, fontWeight: 700 }}>PO <span className="mono" id="po-no">{po.poNo}</span>
               {po.isReReceived && <span className="badge" style={{ marginLeft: 8, color: '#6B2FA0', borderColor: '#D9B8F0' }}>Re-received</span>}</div>
             <div style={{ fontSize: 13, color: 'var(--ink-soft)', marginTop: 2 }}>{po.customer}</div>
-          </div>
+          </div></div>
           <div style={{ display: 'flex', gap: 8 }}>
             {po.file && <button className="btn" onClick={() => void openFile(po.file!)}><i className="ti ti-file-type-pdf" /> Customer's PO</button>}
             {po.isReReceived && <button className="btn" onClick={() => setDiff(true)}><i className="ti ti-git-compare" /> Compare with earlier copy</button>}
