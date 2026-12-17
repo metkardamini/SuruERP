@@ -3,6 +3,20 @@
 Running log of the React + Node rebuild: what was built each day, choices made on Damini's behalf, and open questions.
 Newest entry first.
 
+## 17 Dec 2026 — Damini's answers to the six open questions (migration 025)
+
+| # | Decision | Where |
+|---|---|---|
+| 1 | No production until the bill of material is declared | `start_production` refuses `NO_BOM` (assemblies and vendor-supplied RM excepted); `_has_bom()` |
+| 2 | PO number unique per customer, not across customers | `po_duplicate_of(po_no, customer_id)`; `create_purchase_order`; PO reading flags a duplicate only for the matched customer |
+| 3 | Dispatch documents needed to confirm a dispatch | `confirm_dispatch` refuses `NO_DOCUMENTS`; shipment window says so; Confirm asks to save unsaved documents first |
+| 4 | Orders waiting on RM (and orders with no BOM) stay in the Production queue, Start greyed out with the reason | `GET /api/production-queue` adds `startBlock`; `codes_without_bom()` (callable by signed-in users) |
+| 5 | Rework orders take raw material from the BOM (BR-RWK-004) | `decide_rework` leaves `rm_issued` false, so the first stage start runs the normal RM check / shortfall choices |
+| 6 | Operator optional when a planner starts a stage | Start stage window only (the database already allowed it) |
+
+Live DB: 025 applied 17 Dec after approval; checks: functions present, rights (helpers private), PO duplicate per customer verified on live data, no open order currently lacks a BOM.
+Tests: API 218/218; browser suites all green incl. new `tests/react/test_decisions_15dec.py` (8/8). Fake DB now seeds BOMs for the two demo products.
+
 ## 15 Dec 2026 — Upload a customer PO, read automatically (moved up: needed for go-live)
 
 **What works**
