@@ -83,15 +83,16 @@ export function Customers() {
   );
 }
 
-function CustomerForm({ initial, onClose, onSaved }: { initial: Customer | null; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState<Form>(initial ? { ...initial, creditLimit: initial.creditLimit == null ? '' : String(initial.creditLimit) } : EMPTY);
+/** Add or edit a customer. `prefill` fills a new customer's form (e.g. from an uploaded PO). */
+export function CustomerForm({ initial, prefill, onClose, onSaved }: { initial: Customer | null; prefill?: Partial<Form>; onClose: () => void; onSaved: (c: Customer) => void }) {
+  const [f, setF] = useState<Form>(initial ? { ...initial, creditLimit: initial.creditLimit == null ? '' : String(initial.creditLimit) } : { ...EMPTY, ...prefill });
   const [sameShip, setSameShip] = useState(!initial || initial.shipAddress === initial.address);
   const [logoPreview, setLogoPreview] = useState<string | null>(null);
   const [err, setErr] = useState<{ msg: string; field?: string } | null>(null);
   const qc = useQueryClient();
   const save = useMutation({
     mutationFn: (body: object) => initial ? api<Customer>(`/customers/${initial.id}`, { method: 'PUT', body: { ...body, version: initial.version } }) : api<Customer>('/customers', { method: 'POST', body }),
-    onSuccess: onSaved,
+    onSuccess: (c) => onSaved(c),
     onError: (e) => { const ae = e as ApiError; setErr({ msg: ae.message, field: ae.field }); if (ae.code === 'stale') void qc.invalidateQueries({ queryKey: ['customers'] }); },
   });
   const set = (k: keyof Form) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });

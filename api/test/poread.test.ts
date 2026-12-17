@@ -66,5 +66,8 @@ describe('PO reading', () => {
     expect(matchCustomer('Sulzer Pumps', cs)).toMatchObject({ id: 'C2' });
     expect(matchCustomer('Sulzer', cs)).toMatchObject({ confidence: 'several' });
     expect(matchCustomer('Emerson', cs)).toBeNull();
+    const withGst = [...cs, { id: 'C4', name: 'KSB — Pimpri Plant', gst: '27AAACK1234A1Z5' }];
+    expect(matchCustomer('Some other spelling', withGst, '27aaack1234a1z5')).toMatchObject({ id: 'C4', confidence: 'exact', by: 'gst' });
+    expect(matchCustomer('KSB LTD.', withGst, '27ZZZZZ0000Z1Z0')).toMatchObject({ id: 'C1' });
   });
 });

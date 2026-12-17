@@ -21,6 +21,10 @@ if (process.env.FAKE_RERECEIVED) {
 // Stand-in for Claude reading a PO (no API key in tests): a file named *unreadable* fails like a bad scan.
 setPoReader(async ({ name }) => {
   if (/unreadable/i.test(name)) throw new ApiError(502, 'ai_failed', 'The PO could not be read automatically. Fill in the details by hand — the file is still attached.');
+  if (/newcustomer/i.test(name)) return { customer: 'KSB Limited', customerGstin: '27AAACK9999B1Z3', customerAddress: 'Mumbai-Pune Road, Pimpri, Pune 411018', poNumber: '4508095751', poDate: '15.12.2026', dueDate: '20.01.2027', plantNo: 'P14',
+    contact: { name: 'Mr Joshi', phone: '9822000000', email: 'joshi@ksb.example' }, items: [{ lineNo: '00010', itemCode: '05507538', description: 'PIPE UNION 1X2,SW', qty: 2, unit: 'PC', price: 567, drawingRef: '', delivDate: '20.01.2027' }] };
+  if (/sameksb/i.test(name)) return { customer: 'K.S.B. LTD (PUNE)', customerGstin: '27AAACK9999B1Z3', customerAddress: '', poNumber: '4508095752', poDate: '16.12.2026', dueDate: '', plantNo: '',
+    contact: { name: '', phone: '', email: '' }, items: [{ lineNo: '10', itemCode: '05507538', description: 'PIPE UNION', qty: 4, unit: 'PC', price: 567, drawingRef: '', delivDate: '25.01.2027' }] };
   return { customer: 'DEMO CUSTOMER 1 LTD', poNumber: /revised/i.test(name) ? '45-00001' : '4500888', poDate: '12.12.2026', dueDate: '', plantNo: 'PL-7',
     contact: { name: 'Ms Rao', phone: '9800000000', email: 'rao@demo.in' },
     items: [{ lineNo: '00010', itemCode: '0DEMO-PRD-001', description: 'Demo shaft', qty: 30, unit: 'PC', price: 1250, drawingRef: 'D-1 REV 2', delivDate: '31.12.2026' },

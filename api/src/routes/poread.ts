@@ -13,7 +13,7 @@ import { loadPos } from './sales.js';
 // The original file is kept (kind "po") and attached to the PO when it is saved.
 
 export type ReadPo = {
-  customer: string; poNumber: string; poDate: string; dueDate: string; plantNo: string;
+  customer: string; customerGstin?: string; customerAddress?: string; poNumber: string; poDate: string; dueDate: string; plantNo: string;
   contact: { name: string; phone: string; email: string };
   items: { lineNo: string; itemCode: string; description: string; qty: number; unit: string; price: number | null; drawingRef: string; delivDate: string }[];
 };
@@ -40,7 +40,8 @@ Rules:
 6. Unit: as printed (PC, NOS, SET, KG...).
 7. Drawing reference: the drawing number and revision if printed for the line (e.g. "IW25862-11 REV.12").
 8. Contact: the buyer's purchasing contact person, phone and email if printed.
-9. Leave a field empty ("" or null) when it is not on the document. Never invent values.`;
+9. Customer GSTIN: the BUYER's GST number (15 characters, e.g. 27AAACK1234A1Z5), never Suru Industries' own GSTIN. Customer address: the buyer's billing / invoice-to address as printed.
+10. Leave a field empty ("" or null) when it is not on the document. Never invent values.`;
 
 const TOOL = {
   name: 'record_purchase_order',
@@ -48,7 +49,7 @@ const TOOL = {
   input_schema: {
     type: 'object',
     properties: {
-      customer: { type: 'string' }, poNumber: { type: 'string' }, poDate: { type: 'string', description: 'YYYY-MM-DD or empty' },
+      customer: { type: 'string' }, customerGstin: { type: 'string' }, customerAddress: { type: 'string' }, poNumber: { type: 'string' }, poDate: { type: 'string', description: 'YYYY-MM-DD or empty' },
       dueDate: { type: 'string', description: 'YYYY-MM-DD or empty' }, plantNo: { type: 'string' },
       contact: { type: 'object', properties: { name: { type: 'string' }, phone: { type: 'string' }, email: { type: 'string' } } },
       items: { type: 'array', items: { type: 'object', properties: {
@@ -126,13 +127,19 @@ const companyWords = (s: string) => s.toLowerCase().replace(/[^a-z0-9 ]+/g, ' ')
 
 type Row = Record<string, any>;
 /** Original fuzzyMatchCustomer, plus company words (Ltd / Pvt / India) ignored. */
-export function matchCustomer(name: string, customers: { id: string; name: string; active?: boolean }[]) {
-  const n = name.trim(); if (!n) return null;
+export function matchCustomer(name: string, customers: { id: string; name: string; active?: boolean; gst?: string | null }[], gstin = '') {
   const active = customers.filter((c) => c.active !== false);
+  const g = gstin.replace(/\s/g, '').toUpperCase();
+  if (/^[0-9]{2}[A-Z0-9]{13}$/.test(g)) {
+    const byGst = active.filter((c) => (c.gst ?? '').replace(/\s/g, '').toUpperCase() === g);
+    if (byGst.length === 1) return { id: byGst[0].id, name: byGst[0].name, confidence: 'exact' as const, others: [], by: 'gst' as const };
+    if (byGst.length > 1) return { id: byGst[0].id, name: byGst[0].name, confidence: 'several' as const, others: byGst.slice(1, 3).map((c) => ({ id: c.id, name: c.name })), by: 'gst' as const };
+  }
+  const n = name.trim(); if (!n) return null;
   const exact = active.find((c) => c.name.toLowerCase() === n.toLowerCase()) ?? active.find((c) => companyWords(c.name) === companyWords(n) && companyWords(n));
   if (exact) return { id: exact.id, name: exact.name, confidence: 'exact' as const, others: [] };
   const w = companyWords(n);
-  const partial = active.filter((c) => { const cn = companyWords(c.name); return !!cn && !!w && (cn.includes(w) || w.includes(cn) || cn.split(' ').some((x) => x.length > 3 && w.split(' ').includes(x))); });
+  const partial = active.filter((c) => { const cn = companyWords(c.name); return !!cn && !!w && (cn.includes(w) || w.includes(cn) || cn.split(' ').some((x) => x.length >= 3 && w.split(' ').includes(x))); });
   if (!partial.length) return null;
   return { id: partial[0].id, name: partial[0].name, confidence: partial.length === 1 ? ('near' as const) : ('several' as const), others: partial.slice(1, 3).map((c) => ({ id: c.id, name: c.name })) };
 }
@@ -160,9 +167,10 @@ poReadRoutes.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), asyn
     try { read = await reader({ data: body, mediaType, name }); }
     catch (e) { const a = e instanceof ApiError ? e : new ApiError(502, 'ai_failed', 'The PO could not be read automatically. Fill in the details by hand — the file is still attached.'); res.status(200).json({ file, read: null, problem: { code: a.code, message: a.message } }); return; }
 
-    const [cus, prods, pos] = await Promise.all([db.from('customers').select('id,name,active'), db.from('products').select('part_no,code_norm,name,uom,aliases'), loadPos(db)]);
+    const [cus, prods, pos] = await Promise.all([db.from('customers').select('id,name,active,gst'), db.from('products').select('part_no,code_norm,name,uom,aliases'), loadPos(db)]);
     if (cus.error) throw fromDb(cus.error, 'customer');
-    const customer = matchCustomer(String(read.customer ?? ''), (cus.data as Row[]) as { id: string; name: string; active?: boolean }[]);
+    const gstin = String(read.customerGstin ?? '').replace(/\s/g, '').toUpperCase();
+    const customer = matchCustomer(String(read.customer ?? ''), (cus.data as Row[]) as { id: string; name: string; active?: boolean; gst?: string | null }[], gstin);
     const byCode = new Map<string, Row>(); const byAlias = new Map<string, Row>();
     for (const p of (prods.data as Row[]) ?? []) {
       byCode.set(p.code_norm ?? normCode(p.part_no), p);
@@ -195,7 +203,7 @@ poReadRoutes.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), asyn
     if (items.some((x) => !x.itemCode)) warnings.push('Some lines have no item code.');
     res.json({
       file, problem: null,
-      read: { customerName: String(read.customer ?? '').trim(), customer, poNo, poDate, dueDate, plantNo: String(read.plantNo ?? '').trim(),
+      read: { customerName: String(read.customer ?? '').trim(), customerGstin: gstin, customerAddress: String(read.customerAddress ?? '').trim(), customer, poNo, poDate, dueDate, plantNo: String(read.plantNo ?? '').trim(),
         contact: { name: read.contact?.name ?? '', phone: read.contact?.phone ?? '', email: read.contact?.email ?? '' }, items,
         duplicateOf: dup ? { id: dup.id, poNo: dup.poNo, customer: dup.customer, poDate: dup.poDate } : null, warnings },
     });

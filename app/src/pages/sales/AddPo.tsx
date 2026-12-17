@@ -6,6 +6,8 @@ import { normCode } from '../../lib/normCode';
 import { useToast } from '../../lib/toast';
 import type { Po } from './types';
 import { CustomerLogo } from '../../components/CustomerLogo';
+import { CustomerForm } from '../Customers';
+import { createPortal } from 'react-dom';
 
 type Customer = { id: string; name: string; active: boolean };
 type Product = { code: string; name: string; uom: string };
@@ -19,7 +21,7 @@ const isBlank = (l: Line) => !l.itemCode.trim() && !l.description.trim() && !l.q
 // Add PO manually (original subManual). Item code = Product Code; known codes fill the description. The PO and its
 // lines are saved together; a PO number that already exists is refused (upload the revised PDF instead).
 export type PoRead = {
-  customerName: string; customer: { id: string; name: string; confidence: 'exact' | 'near' | 'several'; others: { id: string; name: string }[] } | null;
+  customerName: string; customerGstin: string; customerAddress: string; customer: { id: string; name: string; confidence: 'exact' | 'near' | 'several'; others: { id: string; name: string }[] } | null;
   poNo: string; poDate: string; dueDate: string; plantNo: string; contact: { name: string; phone: string; email: string };
   items: { lineNo: string; itemCode: string; readCode: string; description: string; qty: number; unit: string; price: number | null; drawingRef: string; deliveryDate: string;
     product: { code: string; name: string; viaAlias: boolean } | null; lastOrdered: { poNo: string; poDate: string | null; customer: string; qty: number; unit: string; price: number | null } | null }[];
@@ -29,6 +31,7 @@ type Hint = PoRead['items'][number] | null;
 
 export function AddPo({ onClose, read, file, problem }: { onClose: () => void; read?: PoRead | null; file?: FileRef | null; problem?: string | null }) {
   const uploaded = file !== undefined;
+  const [addingCustomer, setAddingCustomer] = useState(false);
   const toast = useToast(); const qc = useQueryClient(); const nav = useNavigate();
   const customers = useQuery({ queryKey: ['customers'], queryFn: () => api<Customer[]>('/customers') });
   const products = useQuery({ queryKey: ['products'], queryFn: () => api<Product[]>('/products') });
@@ -75,7 +78,9 @@ export function AddPo({ onClose, read, file, problem }: { onClose: () => void; r
       <form className="modal wide" style={{ maxWidth: 1000 }} onSubmit={submit}>
         <div className="mh"><span className="mt">{uploaded ? 'Check the PO before saving' : 'Add PO manually'}</span><button type="button" className="xb" onClick={onClose}>✕</button></div>
         {err && <div className="serr show" role="alert">{err.msg}{err.field === 'poNo' && /already exists/.test(err.msg) && <> <a href="#" onClick={(e) => { e.preventDefault(); onClose(); nav('/sale-orders?q=' + encodeURIComponent(f.poNo)); }}>Find it in the inbox</a></>}</div>}
-        {uploaded && <UploadBanner read={read ?? null} file={file ?? null} problem={problem ?? null} customerId={f.customerId} onPick={(id) => setF({ ...f, customerId: id })} />}
+        {uploaded && <UploadBanner read={read ?? null} file={file ?? null} problem={problem ?? null} customerId={f.customerId} onPick={(id) => setF({ ...f, customerId: id })} onAddCustomer={() => setAddingCustomer(true)} />}
+        {addingCustomer && read && createPortal(<CustomerForm initial={null} prefill={{ name: read.customerName, gst: read.customerGstin, address: read.customerAddress, shipAddress: read.customerAddress, contact: read.contact.name, phone: read.contact.phone, email: read.contact.email }}
+          onClose={() => setAddingCustomer(false)} onSaved={(c) => { setAddingCustomer(false); void qc.invalidateQueries({ queryKey: ['customers'] }); setF((cur) => ({ ...cur, customerId: c.id })); toast(`Customer ${c.name} added and selected for this PO.`); }} />, document.body)}
         <div className="fr2">
           <div className={fg('customerId')}><label>Customer <span className="req">*</span></label>
             <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>{f.customerId && <CustomerLogo id={f.customerId} name={(customers.data ?? []).find((c) => c.id === f.customerId)?.name ?? ''} size={34} />}
@@ -132,7 +137,7 @@ const money = (n: number | null) => (n == null ? '' : ` at ₹${n.toLocaleString
 const day = (d: string | null) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '');
 
 /** What was read, and what to check: reading problems, customer match, PO number already in the inbox. */
-function UploadBanner({ read, file, problem, customerId, onPick }: { read: PoRead | null; file: FileRef | null; problem: string | null; customerId: string; onPick: (id: string) => void }) {
+function UploadBanner({ read, file, problem, customerId, onPick, onAddCustomer }: { read: PoRead | null; file: FileRef | null; problem: string | null; customerId: string; onPick: (id: string) => void; onAddCustomer?: () => void }) {
   const c = read?.customer;
   return (
     <div data-testid="upload-banner">
@@ -140,7 +145,9 @@ function UploadBanner({ read, file, problem, customerId, onPick }: { read: PoRea
         {problem ? <><strong>Fill in by hand.</strong> {problem}</> : <><strong>Read automatically — check every field before saving.</strong> Nothing is saved until you press Add.</>}
         {file && <> · <a href="#" onClick={(e) => { e.preventDefault(); void openFile(file); }} style={{ fontWeight: 600 }}>Open {file.name}</a></>}
       </div>
-      {read && read.customerName && (!c ? <div style={note('#FCEBEB', '#791F1F')}>The PO is from “{read.customerName}”, which is not in the customer master. Pick the customer, or add them in Customer master first.</div>
+      {read && read.customerName && (!c ? <div style={{ ...note('#FCEBEB', '#791F1F'), display: 'flex', alignItems: 'center', gap: 10, justifyContent: 'space-between' }}>
+          <span>The PO is from “{read.customerName}”{read.customerGstin ? ` (GSTIN ${read.customerGstin})` : ''}, which is not in the customer master. {customerId ? 'You picked a customer below — check it is right.' : 'Add them now, or pick the right customer below.'}</span>
+          {!customerId && onAddCustomer && <button type="button" className="btn sm primary" style={{ flexShrink: 0 }} onClick={onAddCustomer}><i className="ti ti-user-plus" /> Add as new customer</button>}</div>
         : c.confidence !== 'exact' && <div style={note('#FFF3E0', '#854F0B')}>The PO says “{read.customerName}”. {c.confidence === 'near' ? <>Matched to <strong>{c.name}</strong> — check it is the same company.</> : <>Several customers are close: {[c, ...c.others].map((o, i) => <span key={o.id}>{i ? ', ' : ''}<a href="#" onClick={(e) => { e.preventDefault(); onPick(o.id); }} style={{ fontWeight: o.id === customerId ? 700 : 500 }}>{o.name}</a></span>)}. Pick the right one.</>}</div>)}
       {read?.duplicateOf && <div style={note('#F3E8FB', '#6B2FA0')}>PO {read.duplicateOf.poNo} ({read.duplicateOf.customer}{read.duplicateOf.poDate ? `, ${day(read.duplicateOf.poDate)}` : ''}) is already in the inbox. Saving this copy marks it <strong>Re-received</strong>, so you can compare the two before acting.</div>}
       {read && read.warnings.length > 0 && <div style={note('#FFF3E0', '#854F0B')}>{read.warnings.join(' ')}</div>}

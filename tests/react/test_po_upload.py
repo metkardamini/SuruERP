@@ -89,6 +89,21 @@ try:
         pg.click('#inbox-table a.mono >> nth=0'); pg.wait_for_selector('#po-no')
         check('U10 logo on the PO detail screen', pg.is_visible('img.cust-logo'))
         pg.screenshot(path='/tmp/shot_logo.png')
+        # customer not in the master: add it from the PO (prefilled), PO linked; next PO from it matched by GSTIN
+        open('/tmp/newcustomer.pdf','wb').write(b'%PDF-1.4 k'); open('/tmp/sameksb.pdf','wb').write(b'%PDF-1.4 k2')
+        pg.goto('http://localhost:4173/sale-orders'); pg.wait_for_selector('#inbox-table')
+        pg.click('button:has-text("Upload PO")'); pg.set_input_files('[aria-label="PO file"]', '/tmp/newcustomer.pdf'); pg.wait_for_selector(f'{d} >> text=not in the customer master')
+        pg.click('button:has-text("Add as new customer")'); pg.wait_for_selector('[aria-label="Add customer"]')
+        pre = [pg.input_value('[aria-label="Customer name"]'), pg.input_value('[aria-label="GST number"]'), pg.input_value('[aria-label="Billing address"]'), pg.input_value('[aria-label="Phone"]')]
+        check('U11 new customer form prefilled from the PO (name, GSTIN, address, phone)', pre == ['KSB Limited', '27AAACK9999B1Z3', 'Mumbai-Pune Road, Pimpri, Pune 411018', '9822000000'], pre)
+        pg.click('[aria-label="Add customer"] button:has-text("Save customer")'); t = toast('selected for this PO')
+        cust = pg.input_value(f'{d} [aria-label=Customer]')
+        check('U12 saved customer is selected on the PO', cust.startswith('CUS-') and cust != 'CUS-001', cust)
+        pg.click(f'{d} button:has-text("Add to PO inbox")'); toast('4508095751')
+        pg.click('button:has-text("Upload PO")'); pg.set_input_files('[aria-label="PO file"]', '/tmp/sameksb.pdf'); pg.wait_for_selector(f'{d} [aria-label="PO number"]')
+        pg.wait_for_timeout(300)
+        check('U13 next PO with a different spelling matched by GSTIN', pg.input_value(f'{d} [aria-label=Customer]') == cust and not pg.is_visible(f'{d} >> text=not in the customer master'))
+        pg.click(f'{d} .xb')
         b.close()
 finally:
     for proc in (api, web):
