@@ -25,7 +25,7 @@ function typeFor(kind: string, name: string) {
   if (!type || (kind === 'qc-photo' && !type.startsWith('image/'))) throw Object.assign(new ApiError(400, 'invalid', kind === 'qc-photo' ? 'Photos must be PNG, JPG, WEBP or HEIC.' : `.${ext || '?'} files are not accepted. Use PDF, images, CAD (DWG, DXF, STEP, IGES), Excel, Word or CSV.`), { field: 'file' });
   return type;
 }
-const safe = (s: string) => s.normalize('NFKD').replace(/[^\w.\-]+/g, '_').replace(/_+/g, '_').slice(-80) || 'file';
+const safe = (s: string) => s.normalize('NFKD').replace(/[^\w.-]+/g, '_').replace(/_+/g, '_').slice(-80) || 'file';
 
 export const fileRoutes = Router();
 fileRoutes.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), async (req, res, next) => {

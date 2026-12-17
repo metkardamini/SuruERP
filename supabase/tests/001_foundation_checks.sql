@@ -8,6 +8,12 @@ declare
   u_qc uuid := gen_random_uuid();
   n int; v text; v2 text; ver int;
 begin
+  -- 026 closed direct writes for signed-in users (checked in 013). This file sets its data up directly, so it re-opens them
+  -- for this transaction only; the report at the end rolls everything back.
+  grant insert, update, delete on all tables in schema public to authenticated;
+  revoke update, delete on public.activity_log, public.rm_movements, public.fg_movements, public.tool_movements from authenticated;
+  revoke delete on public.qc_inspections from authenticated;
+  revoke insert, update, delete on public.employees, public.leave_records, public.id_counters from authenticated;
   insert into auth.users (id, instance_id, aud, role, email) values
     (u_admin, '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'test-admin@example.invalid'),
     (u_qc,    '00000000-0000-0000-0000-000000000000', 'authenticated', 'authenticated', 'test-qc@example.invalid');

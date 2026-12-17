@@ -34,27 +34,29 @@ const Badge = ({ text, red }: { text: string; red?: boolean }) => <span classNam
 const Sec = ({ children }: { children: ReactNode }) => <div className="sec-label">{children}</div>;
 const daysIn = (o: Order) => { const s = o.current?.startedAt; return s ? Math.floor((Date.now() - new Date(s).getTime()) / 864e5) : null; };
 
+/** One list for the Home page, loaded only when `on`. */
+const useList = <T,>(key: string, path: string, on: boolean) => useQuery({ queryKey: [key], queryFn: () => api<T>(path), enabled: on });
+
 // Home — what needs attention today, by role (as the original ERP's Home): Admin sees everything; each role sees its own queue.
 export function Home() {
   const { me, can } = useAuth();
   const role = me?.staff.role ?? 'admin';
   const isAdmin = role === 'admin';
-  const q = <T,>(key: string, path: string, on: boolean) => useQuery({ queryKey: [key], queryFn: () => api<T>(path), enabled: on });
   // Each list loads only for people who may see it.
-  const pos = q<Po[]>('sale-orders', '/sale-orders', can('poinbox'));
-  const orders = q<Order[]>('orders', '/orders', can('proddash'));
-  const queue = q<QueueRow[]>('production-queue', '/production-queue', can('prodqueue'));
-  const qc = q<QcItem[]>('qc-queue', '/qc/queue', can('qc'));
-  const rm = q<RmItem[]>('rm-items', '/rm-items', can('rminv') && ['admin', 'store'].includes(role));
-  const rmo = q<RmOrder[]>('rm-orders', '/rm-orders', (can('procurement') || can('inward')) && ['admin', 'store', 'purchase'].includes(role));
-  const lots = q<Lot[]>('grn-lots', '/grn/lots', can('inward') && role === 'store');
-  const ready = q<Ready[]>('dispatch-ready', '/dispatches/ready', DISPATCH_ROLES.includes(role) && ['admin', 'dispatch'].includes(role));
-  const disp = q<Disp[]>('dispatches', '/dispatches', role === 'dispatch');
-  const act = q<Activity[]>('activity', '/history/activity', isAdmin);
-  const products = q<unknown[]>('products', '/products', isAdmin);
-  const customers = q<{ active: boolean }[]>('customers', '/customers', isAdmin);
-  const vendors = q<{ active: boolean }[]>('suppliers', '/suppliers', isAdmin);
-  const tools = q<Tool[]>('tools', '/tools', isAdmin && can('fgtools'));
+  const pos = useList<Po[]>('sale-orders', '/sale-orders', can('poinbox'));
+  const orders = useList<Order[]>('orders', '/orders', can('proddash'));
+  const queue = useList<QueueRow[]>('production-queue', '/production-queue', can('prodqueue'));
+  const qc = useList<QcItem[]>('qc-queue', '/qc/queue', can('qc'));
+  const rm = useList<RmItem[]>('rm-items', '/rm-items', can('rminv') && ['admin', 'store'].includes(role));
+  const rmo = useList<RmOrder[]>('rm-orders', '/rm-orders', (can('procurement') || can('inward')) && ['admin', 'store', 'purchase'].includes(role));
+  const lots = useList<Lot[]>('grn-lots', '/grn/lots', can('inward') && role === 'store');
+  const ready = useList<Ready[]>('dispatch-ready', '/dispatches/ready', DISPATCH_ROLES.includes(role) && ['admin', 'dispatch'].includes(role));
+  const disp = useList<Disp[]>('dispatches', '/dispatches', role === 'dispatch');
+  const act = useList<Activity[]>('activity', '/history/activity', isAdmin);
+  const products = useList<unknown[]>('products', '/products', isAdmin);
+  const customers = useList<{ active: boolean }[]>('customers', '/customers', isAdmin);
+  const vendors = useList<{ active: boolean }[]>('suppliers', '/suppliers', isAdmin);
+  const tools = useList<Tool[]>('tools', '/tools', isAdmin && can('fgtools'));
 
   const t = today();
   const lines = (pos.data ?? []).flatMap((p) => p.lines.map((l) => ({ ...l, po: p })));

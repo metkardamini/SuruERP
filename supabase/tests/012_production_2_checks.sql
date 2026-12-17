@@ -4,12 +4,23 @@ do $$
 declare rep text := ''; u_admin uuid; u_pm uuid; u_staff uuid; v_po text; v_line text; v_ord text; v_sup text;
   s_cut text; s_grd text; s_ht text; v int; v_old int; t text;
 begin
+  -- 026 closed direct writes for signed-in users (checked in 013). This file sets its data up directly, so it re-opens them
+  -- for this transaction only; the report at the end rolls everything back.
+  grant insert, update, delete on all tables in schema public to authenticated;
+  revoke update, delete on public.activity_log, public.rm_movements, public.fg_movements, public.tool_movements from authenticated;
+  revoke delete on public.qc_inspections from authenticated;
+  revoke insert, update, delete on public.employees, public.leave_records, public.id_counters from authenticated;
   select user_id into u_admin from public.staff where id='ST-001';  -- Admin
   select user_id into u_pm from public.staff where id='ST-002';     -- Production Manager (planner)
   select user_id into u_staff from public.staff where id='ST-003';  -- Production staff: Cutting, CNC machining
   select id into v_sup from public.suppliers where active order by id limit 1;
   insert into public.customers (id, name, active) values ('CUS-T31', 'Test Gears Ltd', true);
 
+  perform set_config('request.jwt.claims', json_build_object('sub', u_admin, 'role','authenticated')::text, true);
+  -- 025: production needs a bill of material
+  insert into public.rm_stock (id, part_no, name, uom) values ('STK-TBOM','RM-TEST-PLENTY','Test bar, plenty in stock','kg');
+  insert into public.rm_movements (rm_stock_id, type, qty, reason) values ('STK-TBOM','opening',1000,'test opening stock');
+  insert into public.bom_entries (id, part_no, name, part_type, wastage_pct, materials) values ('BOM-T31','T31-PIN','Test BOM','single',0,'[{"stockItemId":"STK-TBOM","qtyPerPiece":1,"unit":"kg"}]');
   -- set-up as Admin: a PO line accepted in-house, Cutting → Grinding → Heat treatment at a vendor
   perform set_config('request.jwt.claims', json_build_object('sub', u_admin, 'role','authenticated')::text, true);
   execute 'set local role authenticated';

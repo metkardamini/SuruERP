@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import { ctx } from '../lib/auth.js';
-import { ApiError, fromDb } from '../lib/errors.js';
+import { fromDb } from '../lib/errors.js';
 import { parse } from './admin.js';
 
 // Finished goods and dispatch. FG stock = the FG movement ledger (in, out, reserve, release); every
@@ -136,16 +136,11 @@ dispatchRoutes.put('/:id', async (req, res, next) => {
   try {
     const { db } = ctx(req);
     const b = parse(Header.extend({ documents: z.array(z.object({ name: z.string().trim().min(1) }).passthrough()).max(30).optional(), channel: z.enum(['', 'own_vehicle', 'transporter', 'courier', 'hand', 'customer_pickup']).optional(), version: z.coerce.number().int() }), req.body);
-    const cur = one(await db.from('dispatches').select('*').eq('id', req.params.id));
-    if (!cur) throw new ApiError(404, 'not_found', 'Dispatch not found.');
-    if (!['draft', 'dispatched'].includes(cur.status)) throw new ApiError(409, 'frozen', 'A frozen or cancelled dispatch is read-only.');
-    const r = await db.from('dispatches').update({
-      ship_to: b.shipTo || null, invoice_no: b.invoiceNo || null, invoice_date: b.invoiceDate, vehicle_no: b.vehicleNo || null, transporter: b.transporter || null, lr_no: b.lrNo || null,
-      ...(b.documents ? { documents: b.documents } : {}), ...(b.channel !== undefined ? { extra: { ...(cur.extra ?? {}), channel: b.channel } } : {}), version: b.version,
-    }).eq('id', cur.id).select('*');
-    if (r.error) throw fromDb(r.error, 'dispatch');
-    if (!r.data?.length) throw new ApiError(403, 'forbidden', 'You do not have permission to change dispatches.');
-    res.json(toDispatch(one(r), ((await db.from('dispatch_lines').select('*').eq('dispatch_id', cur.id)).data as Row[]) ?? []));
+    const { version, ...details } = b;
+    await rpc(db, 'save_dispatch_details', { p_id: req.params.id, p_version: version, p: details }, 'dispatch');
+    const [d, l] = await Promise.all([db.from('dispatches').select('*').eq('id', req.params.id), db.from('dispatch_lines').select('*').eq('dispatch_id', req.params.id)]);
+    if (d.error) throw fromDb(d.error, 'dispatch');
+    res.json(toDispatch(one(d), (l.data as Row[]) ?? []));
   } catch (e) { next(e); }
 });
 dispatchRoutes.post('/:id/confirm', async (req, res, next) => {
@@ -159,13 +154,7 @@ dispatchRoutes.post('/:id/reverse', async (req, res, next) => {
 });
 dispatchRoutes.delete('/:id', async (req, res, next) => {
   try {
-    const { db } = ctx(req);
-    const cur = one(await db.from('dispatches').select('id,status').eq('id', req.params.id));
-    if (!cur) throw new ApiError(404, 'not_found', 'Dispatch not found.');
-    if (cur.status !== 'draft') throw new ApiError(409, 'bad_state', 'Only a draft dispatch can be deleted; reverse a dispatched one instead.');
-    const r = await db.from('dispatches').delete().eq('id', cur.id).select('id');
-    if (r.error) throw fromDb(r.error, 'dispatch');
-    if (!r.data?.length) throw new ApiError(403, 'forbidden', 'You do not have permission to delete dispatches.');
+    await rpc(ctx(req).db, 'delete_draft_dispatch', { p_id: req.params.id }, 'dispatch');
     res.status(204).end();
   } catch (e) { next(e); }
 });

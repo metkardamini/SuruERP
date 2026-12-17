@@ -5,6 +5,12 @@ declare rep text := ''; u_admin uuid; u_pm uuid; u_qi uuid; v_p text; v_p2 text;
   f jsonb := '{"path":"drawing/T/1-a-T.pdf","name":"T.pdf","size":10,"type":"application/pdf","uploadedAt":"2026-12-12","uploadedBy":"t"}';
   stg jsonb := '[{"stageId":"STG-002","stageName":"Cutting","type":"inhouse","estimatedDays":1},{"stageId":"STG-008","stageName":"Heat treatment","type":"outsourced","vendorId":"SUP-001","estimatedDays":3,"hasQCAfter":true}]';
 begin
+  -- 026 closed direct writes for signed-in users (checked in 013). This file sets its data up directly, so it re-opens them
+  -- for this transaction only; the report at the end rolls everything back.
+  grant insert, update, delete on all tables in schema public to authenticated;
+  revoke update, delete on public.activity_log, public.rm_movements, public.fg_movements, public.tool_movements from authenticated;
+  revoke delete on public.qc_inspections from authenticated;
+  revoke insert, update, delete on public.employees, public.leave_records, public.id_counters from authenticated;
   select user_id into u_admin from public.staff where id='ST-001';  -- Admin
   select user_id into u_pm from public.staff where id='ST-002';     -- Production Manager (Product data area, but not a BOM editor: BR-BOM-001)
   select user_id into u_qi from public.staff where id='ST-004';     -- QC inspector (no Product data)

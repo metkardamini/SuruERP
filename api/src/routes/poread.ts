@@ -158,7 +158,7 @@ poReadRoutes.post('/', express.raw({ type: () => true, limit: MAX_BYTES }), asyn
     if (!can.data) throw new ApiError(403, 'forbidden', 'You do not have access to the PO inbox.');
 
     // keep the original first, so it can be attached even if reading fails
-    const path = `po/incoming/${Date.now()}-${Math.random().toString(16).slice(2, 10)}-${name.normalize('NFKD').replace(/[^\w.\-]+/g, '_').slice(-80)}`;
+    const path = `po/incoming/${Date.now()}-${Math.random().toString(16).slice(2, 10)}-${name.normalize('NFKD').replace(/[^\w.-]+/g, '_').slice(-80)}`;
     const up = await db.storage.from(BUCKET).upload(path, body, { contentType: mediaType, upsert: false });
     if (up.error) throw new ApiError(403, 'refused', `Upload failed: ${up.error.message}`);
     const file: FileRef = { path, name, size: body.length, type: mediaType, uploadedAt: new Date().toISOString(), uploadedBy: staff.name };

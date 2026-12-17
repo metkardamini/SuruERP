@@ -4,6 +4,12 @@
 do $$
 declare rep text := ''; u_admin uuid; u_st uuid; ids text[]; n int;
 begin
+  -- 026 closed direct writes for signed-in users (checked in 013). This file sets its data up directly, so it re-opens them
+  -- for this transaction only; the report at the end rolls everything back.
+  grant insert, update, delete on all tables in schema public to authenticated;
+  revoke update, delete on public.activity_log, public.rm_movements, public.fg_movements, public.tool_movements from authenticated;
+  revoke delete on public.qc_inspections from authenticated;
+  revoke insert, update, delete on public.employees, public.leave_records, public.id_counters from authenticated;
   select user_id into u_admin from public.staff where id='ST-001';
   select user_id into u_st from public.staff where id='ST-003';
 
@@ -20,10 +26,9 @@ begin
   exception when unique_violation then rep := rep || E'\nR3 duplicate Product Code (other spelling) refused: PASS'; end;
   insert into public.bom_entries (id, part_no, name, wastage_pct, materials, extra) values ('BOM-001','demoprd004','Demo Product 4',5,'[{"qtyPerPiece":0.4}]','{"finishedSpec":{"weight":"1.25"}}');
   insert into public.routings (id, product_code, route_version, stages) values ('RTG-0001','demoprd004',1,'[{"stageId":"STG-002"}]');
-  begin
-    insert into public.routings (id, product_code, route_version) values ('RTG-0002','DEMO-PRD-004',1);
-    rep := rep || E'\nR4 second routing version 1 for same product: FAIL (accepted)';
-  exception when unique_violation then rep := rep || E'\nR4 two routings can''t share a version for one product: PASS'; end;
+  insert into public.routings (id, product_code, route_version) values ('RTG-0002','DEMO-PRD-004',1);
+  select count(distinct route_version) into n from public.routings where code_norm = public.norm_code('DEMO-PRD-004');
+  rep := rep || E'\nR4 two routings can''t share a version: the second moves to the next free one (020): ' || case when n = 2 then 'PASS' else 'FAIL' end;
   insert into storage.objects (bucket_id, name, owner) values ('erp-files','products/PT-0004/d.pdf', u_admin);
   rep := rep || E'\nR5 staff can store a file in erp-files: PASS';
   execute 'reset role';

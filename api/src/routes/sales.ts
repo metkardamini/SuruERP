@@ -127,9 +127,8 @@ saleOrderRoutes.post('/', async (req, res, next) => {
     }
     if (p.file) {
       // keep the customer's original PO with it (uploaded POs)
-      const cur = await db.from('purchase_orders').select('extra,version').eq('id', r.data as string);
-      const row = ((cur.data as Record<string, any>[] | null) ?? [])[0];
-      if (row) await db.from('purchase_orders').update({ extra: { ...(row.extra ?? {}), file: p.file }, version: row.version }).eq('id', r.data as string);
+      const f = await db.rpc('attach_po_file', { p_po_id: r.data as string, p_file: p.file });
+      if (f.error) throw fromDb(f.error, 'purchase order');
     }
     res.status(201).json((await loadPos(db, r.data as string))[0]);
   } catch (e) { next(e); }
@@ -147,12 +146,9 @@ saleOrderRoutes.put('/:id/contact', async (req, res, next) => {
     const c = parse(z.object({ name: blank, phone: blank, email: blank }), req.body);
     if (c.phone && !/^[+]?[\d\s-]{10,15}$/.test(c.phone)) throw Object.assign(new ApiError(400, 'invalid', 'Enter a valid phone number (10 digits).'), { field: 'phone' });
     if (c.email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.email)) throw Object.assign(new ApiError(400, 'invalid', 'Enter a valid email address.'), { field: 'email' });
-    const cur = ((await db.from('purchase_orders').select('*').eq('id', req.params.id)).data as PoRow[] | null)?.[0];
-    if (!cur) throw new ApiError(404, 'not_found', 'Purchase order not found.');
-    const r = await db.from('purchase_orders').update({ extra: { ...(cur.extra ?? {}), contact: c }, version }).eq('id', cur.id).select('id');
+    const r = await db.rpc('set_po_contact', { p_po_id: req.params.id, p_version: version, p_contact: c });
     if (r.error) throw fromDb(r.error, 'purchase order');
-    if (!r.data?.length) throw new ApiError(403, 'forbidden', 'You do not have permission to change purchase orders.');
-    res.json((await loadPos(db, cur.id))[0]);
+    res.json((await loadPos(db, req.params.id))[0]);
   } catch (e) { next(e); }
 });
 

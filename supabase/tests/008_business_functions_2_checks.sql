@@ -12,6 +12,12 @@ declare rep text := ''; u_admin uuid; u_disp uuid; u_st uuid; u_qi uuid;
         s1 text; s2 text; l1 text; l2 text; v_rmo text; v_lot text; v_lot2 text; v_d1 text; v_d2 text; v_d3 text; v_batch text; v_res jsonb;
         n int; n2 int; x numeric; y numeric; z numeric; t text; t2 text; j jsonb;
 begin
+  -- 026 closed direct writes for signed-in users (checked in 013). This file sets its data up directly, so it re-opens them
+  -- for this transaction only; the report at the end rolls everything back.
+  grant insert, update, delete on all tables in schema public to authenticated;
+  revoke update, delete on public.activity_log, public.rm_movements, public.fg_movements, public.tool_movements from authenticated;
+  revoke delete on public.qc_inspections from authenticated;
+  revoke insert, update, delete on public.employees, public.leave_records, public.id_counters from authenticated;
   select user_id into u_admin from public.staff where id='ST-001';
   select user_id into u_disp from public.staff where id='ST-002';
   select user_id into u_st from public.staff where id='ST-003';
@@ -26,6 +32,14 @@ begin
     ('BOM-T8','TST8-SHAFT','Test shaft 8','single',0,'[{"stockItemId":"STK-T8","qtyPerPiece":2000,"unit":"g"}]'),
     ('BOM-T9','TST8-SCRAP','Test collar','single',25,'[{"stockItemId":"STK-T9","qtyPerPiece":0.8,"unit":"kg"}]'),
     ('BOM-T10','TST8-BADU','Test badly entered BOM','single',0,'[{"stockItemId":"STK-T9","qtyPerPiece":20,"unit":"mm"}]');
+  -- 025: production needs a bill of material; these parts use a bar that is always in stock
+  insert into public.rm_stock (id, part_no, name, uom) values ('STK-TBOM','RM-TEST-PLENTY','Test bar, plenty in stock','kg');
+  insert into public.rm_movements (rm_stock_id, type, qty, reason) values ('STK-TBOM','opening',1000,'test opening stock');
+  insert into public.bom_entries (id, part_no, name, part_type, wastage_pct, materials) values ('BOM-TP0','TST8-BUSH','Test BOM','single',0,'[{"stockItemId":"STK-TBOM","qtyPerPiece":1,"unit":"kg"}]'),
+    ('BOM-TP1','TST8-HOLD','Test BOM','single',0,'[{"stockItemId":"STK-TBOM","qtyPerPiece":1,"unit":"kg"}]'),
+    ('BOM-TP2','TST8-PIN','Test BOM','single',0,'[{"stockItemId":"STK-TBOM","qtyPerPiece":1,"unit":"kg"}]'),
+    ('BOM-TP3','TST8-C1','Test BOM','single',0,'[{"stockItemId":"STK-TBOM","qtyPerPiece":1,"unit":"kg"}]'),
+    ('BOM-TP4','TST8-C2','Test BOM','single',0,'[{"stockItemId":"STK-TBOM","qtyPerPiece":1,"unit":"kg"}]');
   insert into public.purchase_orders (id, po_no, customer_id, customer_name, po_date, due_date) values
     ('PO-T8','T8-4500','CUS-001','Demo Customer 1',current_date,current_date+30),
     ('PO-T9','T9-4600','CUS-002','Demo Customer 2',current_date,current_date+30);
@@ -179,6 +193,10 @@ begin
   begin perform public.start_stage(l1); rep := rep || E'\nA31 staff starts an unassigned stage: FAIL (allowed)';
   exception when others then rep := rep || E'\nA31 staff can only start stages assigned to them: ' || case when sqlerrm like 'NOT_ALLOWED:%' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
   perform set_config('request.jwt.claims', json_build_object('sub', u_admin, 'role','authenticated')::text, true);
+  begin perform public.start_stage(l1); rep := rep || E'\nA31b rework started with no RM: FAIL (allowed)';
+  exception when others then rep := rep || E'\nA31b rework takes fresh raw material from the BOM (17 Dec decision): ' || case when sqlerrm like 'RM_SHORTFALL:%' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
+  t2 := public.post_grn('STK-T8', 4, null, 'H-E');
+  perform public.inspect_rm_lot(t2, 4, 0);
   perform public.start_stage(l1); perform public.complete_stage(l1, 2);
   perform set_config('request.jwt.claims', json_build_object('sub', u_qi, 'role','authenticated')::text, true);
   perform public.record_inspection('stage', l1, 2, 0); perform public.record_inspection('final', v_rw, 2, 0);
@@ -200,6 +218,7 @@ begin
                                  'Plant 2', 'INV-T8-1', current_date, 'MH15-AB-1234');
   begin perform public.create_dispatch(jsonb_build_array(jsonb_build_object('order_id', v_a, 'qty', 1))); rep := rep || E'\nA34 same pieces on two shipments: FAIL (allowed)';
   exception when others then rep := rep || E'\nA34 pieces already on a draft shipment cannot go on another: ' || case when sqlerrm like 'NOT_RELEASED:%' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
+  update public.dispatches set documents = '[{"name":"invoice.pdf"},{"name":"lr.pdf"}]' where id = v_d1;
   perform public.confirm_dispatch(v_d1);
   select qty_dispatched, status into x, t from public.po_items where id = 'POI-T81';
   select count(*) into n from public.orders where id in (v_a, v_rw, v_link) and status = 'dispatched';
@@ -208,7 +227,6 @@ begin
   rep := rep || E'\nA35 one shipment carries all three orders: PO line fully dispatched (10/10), FG back to 0 (E2E chain): ' || case when x = 10 and t = 'dispatched' and n = 3 and y = 0 and z = 0 then 'PASS' else 'FAIL ('||concat_ws('/',x,t,n,y,z)||')' end;
   perform set_config('request.jwt.claims', json_build_object('sub', u_disp, 'role','authenticated')::text, true);
   execute 'set local role authenticated';
-  update public.dispatches set documents = '[{"name":"invoice.pdf"},{"name":"lr.pdf"}]' where id = v_d1;
   perform public.freeze_dispatch(v_d1);
   begin perform public.reverse_dispatch(v_d1, 'Wrong vehicle'); rep := rep || E'\nA36 reverse a frozen dispatch: FAIL (allowed)';
   exception when others then rep := rep || E'\nA36 a frozen dispatch cannot be reversed (TC-DSP-006): ' || case when sqlerrm like 'FROZEN:%' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
@@ -253,6 +271,7 @@ begin
   perform set_config('request.jwt.claims', json_build_object('sub', u_disp, 'role','authenticated')::text, true);
   execute 'set local role authenticated';
   v_d2 := public.create_dispatch(jsonb_build_array(jsonb_build_object('order_id', v_b, 'qty', 5)), null, 'INV-T8-2');
+  update public.dispatches set documents = '[{"name":"invoice.pdf"},{"name":"lr.pdf"}]' where id = v_d2;
   perform public.confirm_dispatch(v_d2);
   select status, qty_dispatched into t, x from public.orders where id = v_b;
   select status, qty - qty_dispatched into t2, y from public.po_items where id = 'POI-T82';

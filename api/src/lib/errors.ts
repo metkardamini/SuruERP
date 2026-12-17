@@ -1,6 +1,7 @@
 // One error shape for the whole API: { error: { code, message } } with a matching HTTP status.
 export class ApiError extends Error {
-  constructor(public status: number, public code: string, message: string) { super(message); }
+  /** `detail` is for the server log only; it is never sent to the browser. */
+  constructor(public status: number, public code: string, message: string, public detail?: string) { super(message); }
 }
 
 type PgError = { code?: string; message?: string } | null | undefined;
@@ -24,5 +25,5 @@ export function fromDb(err: PgError, what = 'record'): ApiError {
     }
     return new ApiError(/^only /i.test(msg) ? 403 : 400, /^only /i.test(msg) ? 'forbidden' : 'refused', msg.charAt(0).toUpperCase() + msg.slice(1));
   }
-  return new ApiError(500, 'db_error', msg);
+  return new ApiError(500, 'db_error', 'The database could not complete this. Please try again; if it happens again, tell Admin.', `${code} ${msg}`);
 }

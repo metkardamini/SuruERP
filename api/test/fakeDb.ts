@@ -77,10 +77,14 @@ export function makeFakeDb() {
   const inUse = new Set(['STG-003']); // a stage referenced by an order
   const counters: Record<string, number> = { TL: 2, CUS: 1, SUP: 1, STG: 3, ST: 9, PT: 2, BOM: 0, RTG: 0, PO: 1, POI: 2, ORD: 0, STK: 2, RM: 0, LOT: 1 };
   const pins: Record<string, string> = {};
+  const DEMO_PINS: Record<string, string> = { 'ST-001': '1111', 'ST-003': '3333', 'ST-004': '4444', 'ST-005': '5005', 'ST-020': '2020' };
+  const pinOf = (id: string) => pins[id] ?? DEMO_PINS[id];
+  const logins: Record<string, { n: number; until: number }> = {};
   const unique: Record<string, string[]> = { suppliers: ['code'], stages_master: ['name'] };
   const keyOf: Record<string, string[]> = { role_permissions: ['role', 'area'], supplier_bank_details: ['supplier_id'] };
 
   const can = (s: Row, area: string) => s.role === 'admin' || perms.some((p) => p.role === s.role && p.area === area && p.allowed);
+  // Tables the API may write directly. Everything else is written only by the functions above (migration 026).
   const writers: Record<string, (s: Row) => boolean> = {
     customers: (s) => can(s, 'poinbox') || can(s, 'adminhub'),
     staff: (s) => can(s, 'adminhub'), role_permissions: (s) => s.role === 'admin', company_settings: (s) => can(s, 'adminhub'),
@@ -88,13 +92,8 @@ export function makeFakeDb() {
     suppliers: (s) => s.role === 'admin' || s.role === 'purchase',
     stages_master: (s) => can(s, 'productdata'),
     rm_stock: (s) => can(s, 'rminv') || can(s, 'inward') || can(s, 'prodqueue'),
-    rm_orders: (s) => can(s, 'procurement') || can(s, 'inward') || can(s, 'prodqueue') || can(s, 'qc'),
-    dispatches: (s) => ['admin', 'dispatch'].includes(s.role),
     tools: (s) => can(s, 'fgtools'),
-    products: (s) => can(s, 'productdata') || can(s, 'poinbox'), bom_entries: (s) => ['admin', 'ppc'].includes(s.role),
-    routings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
-    drawings: (s) => can(s, 'productdata') || can(s, 'poinbox'),
-    purchase_orders: (s) => can(s, 'poinbox'), po_items: (s) => can(s, 'poinbox'),
+    products: (s) => can(s, 'productdata') || can(s, 'poinbox'),
   };
   // Generated column code_norm (= norm_code(part_no / product_code)) and timestamps, like the database.
   const derive = (table: string, r: Row) => {
@@ -146,7 +145,41 @@ export function makeFakeDb() {
     const rpc = async (name: string, args: Row = {}) => {
       if (name === 'login_directory') return { data: staff.filter((s) => s.active).map(({ id, name: n, role }) => ({ id, name: n, role })), error: null };
       if (name === 'login_branding') { const c = tables.company_settings[0]; return { data: [{ name: c.name, short_name: c.short_name, tagline: c.tagline, brand_color: c.brand_color }], error: null }; }
+      if (name === 'staff_login') { // migration 026: wrong tries are counted per person; every 5th locks
+        const s = staff.find((x) => x.id === args.p_staff_id && x.active); const l = (logins[args.p_staff_id] ??= { n: 0, until: 0 });
+        const ok = (d: Row) => ({ data: d, error: null });
+        if (!s) return ok({ ok: false, reason: 'wrong_pin' });
+        if (l.until > Date.now()) return ok({ ok: false, reason: 'locked', minutes: Math.ceil((l.until - Date.now()) / 60000) });
+        if (pinOf(s.id) === args.p_pin) { l.n = 0; return ok({ ok: true, email: `${s.id.toLowerCase()}@staff.suruerp.invalid`, secret: `secret-${s.id}` }); }
+        l.n++; if (l.n % 5) return ok({ ok: false, reason: 'wrong_pin', left: 5 - (l.n % 5) });
+        const minutes = l.n === 5 ? 15 : l.n === 10 ? 30 : 60; l.until = Date.now() + minutes * 60000; return ok({ ok: false, reason: 'locked', minutes });
+      }
       if (!me) return err('JWT expired', 'PGRST301');
+      // Migration 026: steps that used to be direct table writes.
+      if (['set_po_contact', 'attach_po_file', 'edit_rm_order', 'cancel_rm_order', 'save_dispatch_details', 'delete_draft_dispatch'].includes(name)) {
+        const no = (c: string, m: string) => err(`${c}: ${m}`, 'P0001');
+        const po = name.includes('po_'); const rmo = name.includes('rm_order'); const table = po ? 'purchase_orders' : rmo ? 'rm_orders' : 'dispatches';
+        const may = po ? can(me, 'poinbox') : rmo ? ['procurement', 'inward', 'prodqueue', 'qc'].some((a) => can(me, a)) : ['admin', 'dispatch'].includes(me.role);
+        if (!may) return no('NOT_ALLOWED', `You do not have permission to change ${po ? 'purchase orders' : rmo ? 'RM orders' : 'dispatches'}.`);
+        const r = tables[table].find((x) => x.id === (args.p_po_id ?? args.p_id));
+        if (!r) return no('NOT_FOUND', `${po ? 'Purchase order' : rmo ? 'RM order' : 'Dispatch'} not found.`);
+        const st = r.status ?? 'draft'; const p = args.p ?? {};
+        if (name === 'edit_rm_order' && st !== 'draft') return no('BAD_STATE', 'Only a draft RM order can be edited.');
+        if (name === 'cancel_rm_order' && (!['draft', 'ordered'].includes(st) || tables.rm_lots.some((l) => l.rm_order_id === r.id))) return no('BAD_STATE', 'Only a draft or ordered RM order with nothing received can be cancelled.');
+        if (name === 'save_dispatch_details' && !['draft', 'dispatched'].includes(st)) return no('FROZEN', 'A frozen or cancelled dispatch is read-only.');
+        if (name === 'delete_draft_dispatch' && st !== 'draft') return no('BAD_STATE', 'Only a draft dispatch can be deleted; reverse a dispatched one instead.');
+        const sup = tables.suppliers.find((x) => x.id === args.p_supplier_id);
+        if (name === 'edit_rm_order' && !sup) return no('NO_SUPPLIER', 'Supplier not found.');
+        if (args.p_version !== undefined && args.p_version !== r.version) return err('stale_row', '40001');
+        if (name === 'delete_draft_dispatch') { tables.dispatches = tables.dispatches.filter((x) => x !== r); tables.dispatch_lines = tables.dispatch_lines.filter((x) => x.dispatch_id !== r.id); return { data: null, error: null }; }
+        if (name === 'set_po_contact') r.extra = { ...r.extra, contact: args.p_contact };
+        if (name === 'attach_po_file') r.extra = { ...r.extra, file: args.p_file };
+        if (name === 'cancel_rm_order') { r.status = 'cancelled'; r.extra = { ...r.extra, cancelReason: args.p_reason }; }
+        if (name === 'edit_rm_order') Object.assign(r, { supplier_id: sup!.id, supplier_name: sup!.name, qty: args.p_qty, price: args.p_price, expected_date: args.p_expected_date });
+        if (name === 'save_dispatch_details') Object.assign(r, { ship_to: p.shipTo || null, invoice_no: p.invoiceNo || null, invoice_date: p.invoiceDate || null, vehicle_no: p.vehicleNo || null, transporter: p.transporter || null, lr_no: p.lrNo || null,
+          ...(p.documents ? { documents: p.documents } : {}), ...('channel' in p ? { extra: { ...r.extra, channel: p.channel } } : {}) });
+        r.version = (r.version ?? 1) + 1; return { data: null, error: null };
+      }
       if (name === 'my_session') return { data: pub(me), error: null };
       if (name === 'can') return { data: can(me, args.p_area), error: null };
       if (name === 'next_id') { const p = args.p_prefix as string; counters[p] = (counters[p] ?? 0) + 1; return { data: `${p}-${String(counters[p]).padStart(3, '0')}`, error: null }; }
@@ -161,8 +194,8 @@ export function makeFakeDb() {
         if (args.p_staff_id !== me.id && !can(me, 'adminhub')) return err("Only Admin can set another person's PIN", 'P0001');
         if (!staff.some((s) => s.id === args.p_staff_id)) return err('Staff not found', 'P0001');
         if (!/^\d{4}$/.test(args.p_new_pin)) return err('PIN must be exactly 4 digits', 'P0001');
-        if (args.p_staff_id === me.id && (pins[me.id] ?? ({ 'ST-001': '1111', 'ST-003': '3333', 'ST-004': '4444', 'ST-005': '5005' } as Record<string, string>)[me.id]) !== args.p_current_pin) return err('Current PIN is incorrect', 'P0001');
-        pins[args.p_staff_id] = args.p_new_pin; return { data: null, error: null };
+        if (args.p_staff_id === me.id && pinOf(me.id) !== args.p_current_pin) return err('Current PIN is incorrect', 'P0001');
+        pins[args.p_staff_id] = args.p_new_pin; delete logins[args.p_staff_id]; return { data: null, error: null };
       }
       // Admin masters (migration 018): same refusals as the database functions.
       if (name === 'save_supplier') {
@@ -875,7 +908,14 @@ export function makeFakeDb() {
       createSignedUrls: async (paths: string[], secs: number) => (!me ? err('JWT expired', 'PGRST301') : { data: paths.map((p) => ({ path: p, signedUrl: files.has(`${bucket}/${p}`) ? `${process.env.FAKE_STORAGE_URL ?? 'http://localhost:8787'}/_fake-storage/file?key=${encodeURIComponent(`${bucket}/${p}`)}&exp=${secs}` : null, error: files.has(`${bucket}/${p}`) ? null : 'Object not found' })), error: null }),
       createSignedUrl: async (path: string, secs: number) => (!me ? err('JWT expired', 'PGRST301') : files.has(`${bucket}/${path}`) ? { data: { signedUrl: `https://files.test/${bucket}/${path}?exp=${secs}` }, error: null } : err('Object not found', '404')),
     }) };
-    return { rpc, from, storage } as unknown as Db;
+    // Supabase Auth: the hidden password (never the PIN) opens a session; the token is a JWT whose `sub` is the staff ID.
+    const auth = { signInWithPassword: async ({ email, password }: { email: string; password: string }) => {
+      const s = staff.find((x) => `${x.id.toLowerCase()}@staff.suruerp.invalid` === email);
+      if (!s || password !== `secret-${s.id}`) return { data: { session: null }, error: { message: 'Invalid login credentials' } };
+      const b = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url'); const exp = Math.floor(Date.now() / 1000) + 3600;
+      return { data: { session: { access_token: `${b({ alg: 'HS256', typ: 'JWT' })}.${b({ sub: s.id, role: 'authenticated', exp, aud: 'authenticated' })}.c2ln`, refresh_token: `r-${s.id}` } }, error: null };
+    } };
+    return { rpc, from, storage, auth } as unknown as Db;
   };
   /** What the storage server does with a signed upload link: stores the file once per token. */
   const putSigned = (token: string, body: Buffer, type?: string) => {

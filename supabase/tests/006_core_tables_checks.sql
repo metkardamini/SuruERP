@@ -3,6 +3,12 @@
 do $$
 declare rep text := ''; u_admin uuid; u_st uuid; u_qi uuid; st_stage text; n int; v int; x numeric; y numeric; ok boolean;
 begin
+  -- 026 closed direct writes for signed-in users (checked in 013). This file sets its data up directly, so it re-opens them
+  -- for this transaction only; the report at the end rolls everything back.
+  grant insert, update, delete on all tables in schema public to authenticated;
+  revoke update, delete on public.activity_log, public.rm_movements, public.fg_movements, public.tool_movements from authenticated;
+  revoke delete on public.qc_inspections from authenticated;
+  revoke insert, update, delete on public.employees, public.leave_records, public.id_counters from authenticated;
   select user_id into u_admin from public.staff where id='ST-001';
   select user_id, stages[1] into u_st, st_stage from public.staff where role='staff' and active and array_length(stages,1)>0 limit 1;
   select user_id into u_qi from public.staff where role='qi' and active limit 1;

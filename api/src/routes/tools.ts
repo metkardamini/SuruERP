@@ -11,7 +11,6 @@ type Db = ReturnType<typeof ctx>['db'];
 const blank = z.string().trim().optional().default('');
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Use a date like 2026-12-31.');
 const rpc = async (db: Db, fn: string, args: Record<string, unknown>) => { const r = await db.rpc(fn, args); if (r.error) throw fromDb(r.error, 'tool'); return r.data; };
-const one = (r: { data: unknown }) => ((r.data as Row[] | null) ?? [])[0];
 
 export const toolRoutes = Router();
 toolRoutes.get('/', async (req, res, next) => {

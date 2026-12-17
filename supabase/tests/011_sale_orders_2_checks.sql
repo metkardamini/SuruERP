@@ -44,13 +44,15 @@ begin
   rep := rep || E'\nC9 refused POs left nothing behind: ' || case when n=0 then 'PASS' else 'FAIL ('||n||')' end;
 
   -- ── duplicate PO numbers (BR-PO-001/003, TC-PO-002) ──
-  begin perform public.create_purchase_order(jsonb_build_object('poNo','t po-21','customerId','CUS-T22','dueDate','2027-01-31','lines',ln2)); rep := rep || E'\nD1 duplicate PO number: FAIL (allowed)';
-  exception when others then rep := rep || E'\nD1 same PO number in another spelling, other customer, refused: ' || case when sqlerrm like 'DUPLICATE_PO: PO t po-21 already exists in the system.%' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
+  begin perform public.create_purchase_order(jsonb_build_object('poNo','t po-21','customerId','CUS-T21','dueDate','2027-01-31','lines',ln2)); rep := rep || E'\nD1 duplicate PO number: FAIL (allowed)';
+  exception when others then rep := rep || E'\nD1 same PO number in another spelling, same customer, refused: ' || case when sqlerrm like 'DUPLICATE_PO: PO t po-21 already exists for Test Pumps Ltd.%' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
+  v_po2 := public.create_purchase_order(jsonb_build_object('poNo','t po-21','customerId','CUS-T22','dueDate','2027-01-31','lines',ln2));
+  rep := rep || E'\nD1b another customer may use the same PO number (17 Dec decision): ' || case when v_po2 is not null then 'PASS' else 'FAIL' end;
   v_po2 := public.create_purchase_order(jsonb_build_object('poNo','T-PO-21','customerId','CUS-T21','dueDate','2027-02-15','source','uploaded','lines','[{"itemCode":"T21-SHAFT","qty":60}]'::jsonb));
   select is_re_received || '/' || re_received_from_id into t from public.purchase_orders where id = v_po2;
   rep := rep || E'\nD2 uploaded copy kept as re-received, linked to the earlier PO (TC-PO-003): ' || case when t = 'true/' || v_po then 'PASS' else 'FAIL ('||coalesce(t,'null')||')' end;
   execute 'reset role';
-  rep := rep || E'\nD3 the re-received copy itself is not what a new entry clashes with: ' || case when public.po_duplicate_of('T-PO-21') = v_po then 'PASS' else 'FAIL' end;
+  rep := rep || E'\nD3 the re-received copy itself is not what a new entry clashes with: ' || case when public.po_duplicate_of('T-PO-21','CUS-T21') = v_po then 'PASS' else 'FAIL' end;
   execute 'set local role authenticated';
 
   -- ── discard / undo with the loaded version ──
@@ -118,7 +120,7 @@ begin
   -- ── helpers are not callable directly (migration 022) ──
   begin perform public._po_line_version(v_l1, null); rep := rep || E'\nH1 signed-in user calls the line helper directly: FAIL (allowed)';
   exception when others then rep := rep || E'\nH1 the line helper cannot be called directly: ' || case when sqlstate='42501' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
-  begin perform public.po_duplicate_of('T-PO-21'); rep := rep || E'\nH2 signed-in user calls the duplicate helper directly: FAIL (allowed)';
+  begin perform public.po_duplicate_of('T-PO-21','CUS-T21'); rep := rep || E'\nH2 signed-in user calls the duplicate helper directly: FAIL (allowed)';
   exception when others then rep := rep || E'\nH2 the duplicate helper cannot be called directly: ' || case when sqlstate='42501' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
   execute 'reset role';
 

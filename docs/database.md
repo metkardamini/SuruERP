@@ -363,3 +363,17 @@ Dashboard progress comes from the `order_progress` view (stages done / total). B
 order and its stages — no new tables.
 
 Checks: `supabase/tests/012_production_2_checks.sql`, 20 checks, all PASS on live 14 Dec 2026.
+
+## Login and write protection (migration 026, 17 Dec 2026)
+
+- `private.staff_logins` holds the PIN hash, wrong-try counter, lock and hidden login password. Nobody signed in can read it.
+- `staff_login(staff id, pin)`: the only way to turn a PIN into a sign-in; callable before signing in. Returns `ok`, `wrong_pin` (with tries left) or `locked` (with minutes). Locks are written to the activity log.
+- Signed-in users have no direct insert / update / delete on transaction tables, whatever the row rules say. **A new transaction table needs the same `revoke`, and its writes need a function.**
+
+| Function | Who | What it does |
+|---|---|---|
+| `set_po_contact`, `attach_po_file` | PO inbox | Contact person / original file on a PO |
+| `edit_rm_order`, `cancel_rm_order` | Procurement, inward, production queue, QC | Draft only / draft or ordered with nothing received (needs a reason, logged) |
+| `save_dispatch_details`, `delete_draft_dispatch` | Admin, Dispatch | Draft or dispatched only / draft only |
+
+Run every check on a throw-away Postgres: `supabase/local/run.sh` (needs `PGHOST`, `PGPORT`, `PGUSER` of a superuser).

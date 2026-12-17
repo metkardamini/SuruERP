@@ -3,6 +3,25 @@
 Running log of the React + Node rebuild: what was built each day, choices made on Damini's behalf, and open questions.
 Newest entry first.
 
+## 17 Dec 2026 — Security and release hardening (migration 026)
+
+Came out of comparing the ERP with Odoo and Zoho. **Order of going live: migration 026 first, then push `main`.** Between the two, nobody can sign in.
+
+| Gap | Fix |
+|---|---|
+| 4-digit PINs could be tried one by one straight at Supabase | Each login now has a long random password nobody sees. `staff_login()` checks the PIN, and every 5th wrong try locks that person (15, 30, then 60 minutes). Sign-in goes through `POST /api/public/login`. PINs stay the same. Admin unlocks by setting a new PIN, which also ends that person's open sessions |
+| Some roles could write straight into orders, stock and dispatch tables | 22 transaction tables are written only by the business functions. Six steps the API used to write directly became functions (PO contact, PO file, RM order edit / cancel, dispatch details, delete draft dispatch). RM item, tool and staff screens can save only their own columns |
+| Lists stop at 1,000 rows without saying so | `api/src/lib/paging.ts` reads every list to the end |
+| No request limits | Per person: 600 calls a minute, 30 PO readings in 10 minutes. Per address: 40 logins a minute |
+| Faults were invisible | One log line per request with a request ID; database faults no longer show technical text to users; a crashed screen shows a message and reports itself |
+| Nothing ran the tests before release | GitHub "Release checks": code rules (ESLint), types, API tests, database checks on a real Postgres, all browser suites. Render deploys `main` only when they pass |
+
+Database checks 004, 007, 008, 011 and 012 had gone stale (they tested rules from before migrations 020 and 025); updated to the current rules. New: `supabase/tests/013_security_hardening_checks.sql`.
+
+**Consequence:** the old single-file ERP (`web/`) and the frozen Netlify site can no longer sign in to this database.
+
+**Not done:** staging copy, background job queue (comes with email/SMS), splitting the app bundle (894 kB), firewall on an own domain, one copy per customer.
+
 ## 17 Dec 2026 — Damini's answers to the six open questions (migration 025)
 
 | # | Decision | Where |

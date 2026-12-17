@@ -9,7 +9,7 @@ export const stamp = () => new Date().toISOString().slice(0, 10);
 /** Parse CSV text (quotes, commas and line breaks inside quotes) into objects keyed by the header row. */
 export function parseCsv(text: string): Record<string, string>[] {
   const rows: string[][] = []; let row: string[] = []; let cell = ''; let q = false;
-  const t = text.replace(/^﻿/, '');
+  const t = text.replace(/^\uFEFF/, '');
   for (let i = 0; i < t.length; i++) {
     const c = t[i];
     if (q) { if (c === '"') { if (t[i + 1] === '"') { cell += '"'; i++; } else q = false; } else cell += c; }

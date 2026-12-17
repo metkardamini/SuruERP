@@ -3,6 +3,7 @@
 services:
   - type: web
     name: suru-erp-api
+    autoDeployTrigger: checksPass   # go live only after the GitHub release checks pass
     runtime: node
     plan: free
     region: singapore
@@ -28,6 +29,7 @@ services:
   # React app (screens). Static site: no server, built on each push to main.
   - type: web
     name: suru-erp-app
+    autoDeployTrigger: checksPass
     runtime: static
     rootDir: app
     buildCommand: npm install --include=dev && npm run build

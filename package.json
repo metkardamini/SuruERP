@@ -1,13 +1,27 @@
 {
   "name": "suru-erp",
   "private": true,
+  "type": "module",
   "description": "Suru ERP: React front end (app), Node API (api), Supabase database (supabase)",
-  "workspaces": ["api", "app"],
+  "workspaces": [
+    "api",
+    "app"
+  ],
   "scripts": {
     "dev:api": "npm run dev -w api",
     "dev:app": "npm run dev -w app",
     "build": "npm run build -w api && npm run build -w app",
     "test": "npm test -w api && npm test -w app",
-    "typecheck": "npm run typecheck -w api && npm run typecheck -w app"
+    "typecheck": "npm run typecheck -w api && npm run typecheck -w app",
+    "lint": "eslint . --max-warnings 0",
+    "test:db": "supabase/local/run.sh",
+    "test:screens": "python3 tests/react/run_all.py",
+    "check": "npm run lint && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "@eslint/js": "^10.0.1",
+    "eslint": "^10.17.0",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "typescript-eslint": "^8.76.0"
   }
 }

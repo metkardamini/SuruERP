@@ -6,7 +6,7 @@ declare rep text := ''; u_admin uuid; u_qc uuid; v text; n int; j jsonb;
 begin
   select user_id into u_admin from public.staff where id='ST-001';
   select user_id into u_qc from public.staff where id='ST-004';
-  select count(*) into n from auth.users u where u.id=u_admin and u.encrypted_password = extensions.crypt('Suru#1111', u.encrypted_password);
+  select count(*) into n from private.staff_logins l join public.staff s on s.id=l.staff_id where s.user_id=u_admin and l.pin_hash = extensions.crypt('Suru#1111', l.pin_hash);
   rep := rep || E'\nL1 PIN 1111 matches Demo Staff 1 login: ' || case when n=1 then 'PASS' else 'FAIL' end;
 
   execute 'set local role anon';
@@ -34,7 +34,7 @@ begin
   exception when others then rep := rep || E'\nL8 QC cannot add staff: PASS'; end;
   perform public.set_staff_pin('ST-004','5555','4444');
   execute 'reset role';
-  select count(*) into n from auth.users u where u.id=u_qc and u.encrypted_password = extensions.crypt('Suru#5555', u.encrypted_password);
+  select count(*) into n from private.staff_logins l join public.staff s on s.id=l.staff_id where s.user_id=u_qc and l.pin_hash = extensions.crypt('Suru#5555', l.pin_hash);
   rep := rep || E'\nL9 own PIN change with correct current PIN: ' || case when n=1 then 'PASS' else 'FAIL' end;
 
   perform set_config('request.jwt.claims', json_build_object('sub', u_admin, 'role','authenticated')::text, true);
@@ -42,11 +42,11 @@ begin
   v := public.create_staff('Demo Staff 5','store','{}','5050');
   perform public.set_staff_pin('ST-003','7777');
   execute 'reset role';
-  select count(*) into n from public.staff s join auth.users u on u.id=s.user_id where s.id=v and s.role='store'
-     and u.encrypted_password = extensions.crypt('Suru#5050', u.encrypted_password);
+  select count(*) into n from public.staff s join private.staff_logins l on l.staff_id=s.id where s.id=v and s.role='store'
+     and l.pin_hash = extensions.crypt('Suru#5050', l.pin_hash);
   rep := rep || E'\nL10 Admin adds staff with login: ' || v || case when v='ST-005' and n=1 then ' PASS' else ' FAIL' end;
-  select count(*) into n from public.staff s join auth.users u on u.id=s.user_id where s.id='ST-003'
-     and u.encrypted_password = extensions.crypt('Suru#7777', u.encrypted_password);
+  select count(*) into n from public.staff s join private.staff_logins l on l.staff_id=s.id where s.id='ST-003'
+     and l.pin_hash = extensions.crypt('Suru#7777', l.pin_hash);
   rep := rep || E'\nL11 Admin resets a forgotten PIN: ' || case when n=1 then 'PASS' else 'FAIL' end;
 
   raise exception 'LOGIN TEST REPORT (all changes rolled back):%', rep;

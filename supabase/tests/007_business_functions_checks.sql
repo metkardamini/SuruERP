@@ -4,6 +4,12 @@ do $$
 declare rep text := ''; u_admin uuid; u_st uuid; u_qi uuid; v_ord text; v_ord2 text; s1 text; s2 text; v_lot text; v_lot2 text;
         n int; x numeric; y numeric; z numeric; t text;
 begin
+  -- 026 closed direct writes for signed-in users (checked in 013). This file sets its data up directly, so it re-opens them
+  -- for this transaction only; the report at the end rolls everything back.
+  grant insert, update, delete on all tables in schema public to authenticated;
+  revoke update, delete on public.activity_log, public.rm_movements, public.fg_movements, public.tool_movements from authenticated;
+  revoke delete on public.qc_inspections from authenticated;
+  revoke insert, update, delete on public.employees, public.leave_records, public.id_counters from authenticated;
   select user_id into u_admin from public.staff where id='ST-001';
   select user_id into u_st from public.staff where id='ST-003';   -- production staff: Cutting, CNC machining
   select user_id into u_qi from public.staff where id='ST-004';   -- QC inspector
@@ -15,6 +21,10 @@ begin
   insert into public.po_items (id, po_id, line_no, item_code, description, qty, unit, status) values
     ('POI-T1','PO-T1',10,'TST-P-001','Test shaft',10,'Nos','pending'),
     ('POI-T2','PO-T1',20,'TST-P-002','Test bush',5,'Nos','pending');
+  -- 025: production needs a bill of material
+  insert into public.rm_stock (id, part_no, name, uom) values ('STK-TBOM','RM-TEST-PLENTY','Test bar, plenty in stock','kg');
+  insert into public.rm_movements (rm_stock_id, type, qty, reason) values ('STK-TBOM','opening',1000,'test opening stock');
+  insert into public.bom_entries (id, part_no, name, part_type, wastage_pct, materials) values ('BOM-T1','TST-P-001','Test BOM','single',0,'[{"stockItemId":"STK-TBOM","qtyPerPiece":1,"unit":"kg"}]');
   insert into public.fg_inventory (id, part_no, name, uom) values ('FG-T2','TST-P-002','Test bush','Nos');
   insert into public.fg_movements (fg_item_id, type, qty, reason) values ('FG-T2','opening',5,'test opening stock');
   execute 'reset role';
@@ -107,6 +117,9 @@ begin
   begin perform public.confirm_dispatch('DSP-T1'); rep := rep || E'\nD1 dispatch without invoice: FAIL (allowed)';
   exception when others then rep := rep || E'\nD1 dispatch needs an invoice number: ' || case when sqlerrm like 'NO_INVOICE:%' then 'PASS' else 'FAIL ('||concat_ws('/',coalesce((sqlerrm)::text,'null'))||')' end; end;
   update public.dispatches set invoice_no='INV-T1' where id='DSP-T1';
+  begin perform public.confirm_dispatch('DSP-T1'); rep := rep || E'\nD5 confirm without documents: FAIL (allowed)';
+  exception when others then rep := rep || E'\nD5 confirming needs the dispatch documents (17 Dec decision): ' || case when sqlerrm like 'NO_DOCUMENTS:%' then 'PASS' else 'FAIL ('||sqlerrm||')' end; end;
+  update public.dispatches set documents='[{"name":"invoice.pdf"}]' where id='DSP-T1';
   begin perform public.confirm_dispatch('DSP-T1'); rep := rep || E'\nD2 dispatching 9 with 8 in stock: FAIL (allowed)';
   exception when others then rep := rep || E'\nD2 cannot dispatch more than is in FG: ' || case when sqlerrm like 'FG_SHORT:%' then 'PASS' else 'FAIL ('||concat_ws('/',coalesce((sqlerrm)::text,'null'))||')' end; end;
   update public.dispatch_lines set qty = 8 where dispatch_id='DSP-T1';
@@ -116,9 +129,6 @@ begin
   rep := rep || E'\nD3 dispatch of 8: FG 0 left, reservation released, order partly dispatched: ' || case when x=0 and y=0 and t='partially_dispatched' and z=8 then 'PASS' else 'FAIL ('||concat_ws('/',coalesce((x)::text,'null'),coalesce((y)::text,'null'),coalesce((t)::text,'null'),coalesce((z)::text,'null'))||')' end;
   select qty_dispatched into z from public.po_items where id='POI-T1';
   rep := rep || E'\nD4 PO line shows 8 dispatched: ' || case when z=8 then 'PASS' else 'FAIL ('||concat_ws('/',coalesce((z)::text,'null'))||')' end;
-  begin perform public.freeze_dispatch('DSP-T1'); rep := rep || E'\nD5 freeze without documents: FAIL (allowed)';
-  exception when others then rep := rep || E'\nD5 freezing needs the documents: ' || case when sqlerrm like 'NO_DOCUMENTS:%' then 'PASS' else 'FAIL ('||concat_ws('/',coalesce((sqlerrm)::text,'null'))||')' end; end;
-  update public.dispatches set documents='[{"name":"invoice.pdf"}]' where id='DSP-T1';
   perform public.freeze_dispatch('DSP-T1');
   select status into t from public.dispatches where id='DSP-T1';
   rep := rep || E'\nD6 dispatch frozen: ' || case when t='frozen' then 'PASS' else 'FAIL ('||concat_ws('/',coalesce((t)::text,'null'))||')' end;

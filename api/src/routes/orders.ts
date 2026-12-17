@@ -11,7 +11,6 @@ import { normCode } from '../lib/validate.js';
 
 type Db = ReturnType<typeof ctx>['db'];
 const blank = z.string().trim().optional().default('');
-const optDate = z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.literal(''), z.null()]).optional().transform((v) => v || null);
 
 type OrderRow = {
   id: string; process_order_id: string | null; po_id: string | null; po_item_id: string | null; po_no: string | null; customer: string | null; customer_item_no: string | null;

@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
-import { supabase, pinToPassword, staffLoginEmail } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import { api } from '../lib/api';
 
 export type Staff = { id: string; name: string; role: string; stages: string[]; active: boolean };
@@ -30,8 +30,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const signIn = async (staffId: string, pin: string) => {
     if (!/^\d{4}$/.test(pin)) throw new Error('Enter your 4-digit PIN.');
-    const r = await supabase.auth.signInWithPassword({ email: staffLoginEmail(staffId), password: pinToPassword(pin) });
-    if (r.error) throw new Error(/invalid/i.test(r.error.message) ? 'Wrong PIN. Please try again.' : r.error.message);
+    const s = await api<{ accessToken: string; refreshToken: string }>('/public/login', { method: 'POST', body: { staffId, pin } });
+    const r = await supabase.auth.setSession({ access_token: s.accessToken, refresh_token: s.refreshToken });
+    if (r.error) throw new Error('Could not start your session. Please try again.');
     const m = await api<Me>('/me').catch(async (e) => { await supabase.auth.signOut(); throw e; });
     setMe(m);
   };

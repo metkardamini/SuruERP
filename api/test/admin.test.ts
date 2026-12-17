@@ -8,7 +8,6 @@ let fake: ReturnType<typeof makeFakeDb>;
 const app = buildApp();
 const admin = { Authorization: 'Bearer tok-admin' };
 const staff = { Authorization: 'Bearer tok-staff' };
-const purchase = { Authorization: 'Bearer tok-purchase' };
 beforeEach(() => { fake = makeFakeDb(); setDbFactory(fake.factory); });
 
 describe('staff master', () => {

@@ -213,14 +213,10 @@ rmOrderRoutes.put('/:id', async (req, res, next) => {
   try {
     const { db } = ctx(req);
     const x = parse(EditDraft, req.body);
-    const cur = one(await db.from('rm_orders').select('*').eq('id', req.params.id));
-    if (!cur) throw new ApiError(404, 'not_found', 'RM order not found.');
-    if ((cur.status ?? 'draft') !== 'draft') throw new ApiError(409, 'bad_state', 'Only a draft RM order can be edited.');
-    const sup = one(await db.from('suppliers').select('id,name').eq('id', x.supplierId));
-    if (!sup) throw Object.assign(new ApiError(400, 'invalid', 'Supplier not found.'), { field: 'supplierId' });
-    const r = await db.from('rm_orders').update({ supplier_id: sup.id, supplier_name: sup.name, qty: x.qty, price: x.price, expected_date: x.expectedDate, version: x.version }).eq('id', cur.id).select('*');
+    const e = await db.rpc('edit_rm_order', { p_id: req.params.id, p_version: x.version, p_supplier_id: x.supplierId, p_qty: x.qty, p_price: x.price, p_expected_date: x.expectedDate });
+    if (e.error) { const a = fromDb(e.error, 'RM order'); throw a.code === 'no_supplier' ? Object.assign(a, { field: 'supplierId' }) : a; }
+    const r = await db.from('rm_orders').select('*').eq('id', req.params.id);
     if (r.error) throw fromDb(r.error, 'RM order');
-    if (!r.data?.length) throw new ApiError(403, 'forbidden', 'You do not have permission to change RM orders.');
     res.json(toRmOrder(one(r)));
   } catch (e) { next(e); }
 });
@@ -229,14 +225,8 @@ rmOrderRoutes.post('/:id/place', async (req, res, next) => {
 });
 rmOrderRoutes.post('/:id/cancel', async (req, res, next) => {
   try {
-    const { db } = ctx(req);
-    const reason = parse(z.object({ reason: z.string().trim().min(1, 'Enter the reason.') }), req.body).reason;
-    const cur = one(await db.from('rm_orders').select('*').eq('id', req.params.id));
-    if (!cur) throw new ApiError(404, 'not_found', 'RM order not found.');
-    if (!['draft', 'ordered'].includes(cur.status ?? 'draft')) throw new ApiError(409, 'bad_state', 'Only a draft or ordered RM order with nothing received can be cancelled.');
-    const r = await db.from('rm_orders').update({ status: 'cancelled', extra: { ...(cur.extra ?? {}), cancelReason: reason } }).eq('id', cur.id).select('id');
-    if (r.error) throw fromDb(r.error, 'RM order');
-    if (!r.data?.length) throw new ApiError(403, 'forbidden', 'You do not have permission to change RM orders.');
+    const { reason } = parse(z.object({ reason: z.string().trim().min(1, 'Enter the reason.') }), req.body);
+    await rpc(ctx(req).db, 'cancel_rm_order', { p_id: req.params.id, p_reason: reason });
     res.status(204).end();
   } catch (e) { next(e); }
 });

@@ -90,7 +90,7 @@ function CreateShipment({ lines, customer, onClose }: { lines: { orderId: string
 function ShipmentWindow({ d, canEdit, onClose }: { d: Disp; canEdit: boolean; onClose: () => void }) {
   const toast = useToast(); const qc = useQueryClient();
   const [f, setF] = useState({ shipTo: d.shipTo, invoiceNo: d.invoiceNo, invoiceDate: d.invoiceDate ?? '', vehicleNo: d.vehicleNo, transporter: d.transporter, lrNo: d.lrNo });
-  const [docs, setDocs] = useState(d.documents); const [channel, setChannel] = useState(d.channel ?? ''); const [doc, setDoc] = useState(''); const [reason, setReason] = useState(''); const [err, setErr] = useState('');
+  const [docs, setDocs] = useState(d.documents); const [channel, setChannel] = useState(d.channel ?? ''); const [reason, setReason] = useState(''); const [err, setErr] = useState('');
   const editable = canEdit && ['draft', 'dispatched'].includes(d.status);
   const save = useMutation({ mutationFn: () => api(`/dispatches/${d.id}`, { method: 'PUT', body: { ...f, documents: docs, channel, version: d.version } }), onSuccess: () => { refresh(qc); toast('Shipment details saved.'); }, onError: (e) => setErr((e as Error).message) });
   const act = useMutation({

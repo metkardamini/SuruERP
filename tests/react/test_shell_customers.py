@@ -19,13 +19,14 @@ api = subprocess.Popen(['npx', 'tsx', 'test/serve-fake.ts'], cwd=os.path.join(RO
 subprocess.run(['npx', 'vite', 'build'], cwd=os.path.join(ROOT, 'app'), env=dict(os.environ, VITE_API_URL='http://localhost:8787'), check=True, capture_output=True)
 web = subprocess.Popen(['npx', 'vite', 'preview', '--port', '4173', '--strictPort'], cwd=os.path.join(ROOT, 'app'), stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT, start_new_session=True)
 time.sleep(3)
-errors = []
+errors = []; pin_to_supabase = []
 try:
     with sync_playwright() as p:
         b = p.chromium.launch(); ctx = b.new_context()
         def auth(route):
             req = route.request
             if '/auth/v1/token' in req.url:
+                pin_to_supabase.append(req.url)
                 body = json.loads(req.post_data or '{}'); who = (body.get('email') or '').split('@')[0]
                 if PINS.get(who) and body.get('password') == 'Suru#' + PINS[who]:
                     sid = who.upper(); tok = jwt(sid)
@@ -68,6 +69,19 @@ try:
         check('R10 production staff see only Home and production menus', items == ['Home', 'Production dashboard', 'Production queue'], items)
         pg.goto('http://localhost:4173/customers'); pg.wait_for_selector('.content-wrap')
         check('R11 typing a blocked page address shows "not available"', 'Not available' in pg.inner_text('.content-wrap'))
+        # 17 Dec: five wrong PINs lock the login (last, because it locks ST-003 in the stand-in database)
+        pg.click('.tb-av'); pg.click('text=Log out'); pg.wait_for_selector('button:has-text("Log in")')
+        pg.click('text=Production Staff'); pg.select_option('select[aria-label=User]', 'ST-003'); msgs = []
+        for n in range(5):
+            pg.fill('input[aria-label=PIN]', '9999')
+            with pg.expect_response('**/api/public/login'): pg.click('button:has-text("Log in")')
+            pg.wait_for_selector('[role=alert]'); msgs.append(pg.inner_text('[role=alert]'))
+        check('R12 the last two tries are announced, then the login locks with a clear message', '2 tries left' in msgs[2] and '1 try left' in msgs[3] and 'locked for 15 minutes' in msgs[4], msgs)
+        pg.screenshot(path='/tmp/shot_locked.png')
+        pg.fill('input[aria-label=PIN]', '3333')
+        with pg.expect_response('**/api/public/login') as r: pg.click('button:has-text("Log in")')
+        check('R13 while locked even the right PIN is refused', r.value.status == 429)
+        check('R14 the browser never sends a PIN or password to Supabase', not pin_to_supabase, pin_to_supabase)
         b.close()
 finally:
     for proc in (api, web):
@@ -76,8 +90,8 @@ finally:
 # The browser logs every refused request (the wrong PIN and the bad GST above are refused on purpose).
 env = [e for e in errors if 'ERR_TUNNEL' in e or 'ERR_FAILED' in e]  # font/icon CDNs blocked on the test machine only
 errors = [e for e in errors if e not in env]
-expected = [e for e in errors if 'status of 400' in e]
-check('ZERO console errors (besides the 2 refusals the test causes on purpose)', len(expected) == 2 and len(errors) == 2, errors[:5])
+seen = [sum(f'status of {c}' in e for e in errors) for c in (400, 401, 429)]
+check('ZERO console errors (besides the refusals the test causes on purpose: 1 bad GST, 5 wrong PINs, 2 locked)', seen == [1, 5, 2] and len(errors) == 8, errors[:5])
 failed = [r for r in results if not r[1]]
 print(f'RESULT: {len(results) - len(failed)}/{len(results)} passed')
 sys.exit(1 if failed else 0)

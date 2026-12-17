@@ -7,7 +7,8 @@ Manufacturing ERP for Suru Industries (precision job shop, Malegaon MIDC, Sinnar
 reference being rebuilt screen by screen; it uses the same database, so both can run side by side during the move.
 
 ### How the pieces talk
-- The browser signs in with Supabase Auth (staff ID + 4-digit PIN) and sends its token to the API on every call.
+- The browser sends staff ID + 4-digit PIN to the API (`POST /api/public/login`). The database checks the PIN and locks after 5 wrong tries;
+  the browser gets a session token and sends it on every call.
 - The API runs every database call **as that user** (no admin key), so the row-level security rules in
   `supabase/migrations/005_security_rules.sql` stay the final guard. Business steps that must happen together
   (e.g. accepting a PO line and creating its order) will be database functions the API calls.
@@ -19,7 +20,9 @@ reference being rebuilt screen by screen; it uses the same database, so both can
 npm install
 npm run dev:api        # API on http://localhost:8787
 npm run dev:app        # React on http://localhost:5173 (calls /api through the dev proxy)
-npm test               # API tests (vitest)
+npm run check          # code rules, types, API and app tests
+npm run test:db        # every database rule on a local Postgres (set PGHOST, PGPORT, PGUSER)
+npm run test:screens   # every browser suite
 python3 tests/react/test_shell_customers.py   # browser test of the React app against the API
 ```
 
