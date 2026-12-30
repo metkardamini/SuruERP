@@ -34,8 +34,8 @@ services:
         sync: false
       - key: MAILBOT_SECRET
         generateValue: true
-      - key: GMAIL_PO_LABEL
-        value: ERP-PO
+      - key: GMAIL_PO_LABEL   # set in the dashboard; a sub-label is written parent/child, e.g. ERPPO/PO SPX
+        sync: false
       - key: GMAIL_DONE_LABEL
         value: ERP-Done
 
