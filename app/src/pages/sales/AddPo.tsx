@@ -29,7 +29,7 @@ export type PoRead = {
 };
 type Hint = PoRead['items'][number] | null;
 
-export function AddPo({ onClose, read, file, problem }: { onClose: () => void; read?: PoRead | null; file?: FileRef | null; problem?: string | null }) {
+export function AddPo({ onClose, read, file, problem, intakeId, note: warn }: { onClose: () => void; read?: PoRead | null; file?: FileRef | null; problem?: string | null; intakeId?: string; note?: string }) {
   const uploaded = file !== undefined;
   const [addingCustomer, setAddingCustomer] = useState(false);
   const toast = useToast(); const qc = useQueryClient(); const nav = useNavigate();
@@ -46,10 +46,10 @@ export function AddPo({ onClose, read, file, problem }: { onClose: () => void; r
     mutationFn: () => api<Po>('/sale-orders', { method: 'POST', body: {
       customerId: f.customerId, poNo: f.poNo, poDate: f.poDate, dueDate: f.dueDate, plantNo: f.plantNo, contact: { name: f.contactName, phone: f.contactPhone, email: f.contactEmail },
       lines: kept().map((l) => ({ ...l, deliveryDate: l.deliveryDate || null })),
-      ...(uploaded ? { source: 'uploaded', file: file ?? null } : {}),
+      ...(uploaded ? { source: 'uploaded', file: file ?? null } : {}), ...(intakeId ? { intakeId } : {}),
     } }),
     onSuccess: (po) => {
-      void qc.invalidateQueries({ queryKey: ['sale-orders'] });
+      void qc.invalidateQueries({ queryKey: ['sale-orders'] }); if (intakeId) void qc.invalidateQueries({ queryKey: ['email-inbox'] });
       toast(`PO ${po.poNo} added with ${po.lines.length} line${po.lines.length > 1 ? 's' : ''}${po.isReReceived ? ' — marked Re-received for review' : ''}.`); onClose();
       setTimeout(() => document.querySelector(`tr[data-po-id="${po.id}"]`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 200);
     },
@@ -78,6 +78,7 @@ export function AddPo({ onClose, read, file, problem }: { onClose: () => void; r
       <form className="modal wide" style={{ maxWidth: 1000 }} onSubmit={submit}>
         <div className="mh"><span className="mt">{uploaded ? 'Check the PO before saving' : 'Add PO manually'}</span><button type="button" className="xb" onClick={onClose}>✕</button></div>
         {err && <div className="serr show" role="alert">{err.msg}{err.field === 'poNo' && /already exists/.test(err.msg) && <> <a href="#" onClick={(e) => { e.preventDefault(); onClose(); nav('/sale-orders?q=' + encodeURIComponent(f.poNo)); }}>Find it in the inbox</a></>}</div>}
+        {warn && <div role="note" style={note('#FCEBEB', '#791F1F')}><i className="ti ti-alert-triangle" /> {warn}</div>}
         {uploaded && <UploadBanner read={read ?? null} file={file ?? null} problem={problem ?? null} customerId={f.customerId} onPick={(id) => setF({ ...f, customerId: id })} onAddCustomer={() => setAddingCustomer(true)} />}
         {addingCustomer && read && createPortal(<CustomerForm initial={null} prefill={{ name: read.customerName, gst: read.customerGstin, address: read.customerAddress, shipAddress: read.customerAddress, contact: read.contact.name, phone: read.contact.phone, email: read.contact.email }}
           onClose={() => setAddingCustomer(false)} onSaved={(c) => { setAddingCustomer(false); void qc.invalidateQueries({ queryKey: ['customers'] }); setF((cur) => ({ ...cur, customerId: c.id })); toast(`Customer ${c.name} added and selected for this PO.`); }} />, document.body)}

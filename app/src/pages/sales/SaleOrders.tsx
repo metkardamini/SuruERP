@@ -6,6 +6,7 @@ import { api } from '../../lib/api';
 import { AcceptLine } from './AcceptLine';
 import { UploadPo } from './UploadPo';
 import { AddPo } from './AddPo';
+import { EmailInbox, useEmailInbox } from './EmailInbox';
 import { AskReason, EditContact, PoDiff, StatusBadge, displayStatus, useUndo } from './PoDialogs';
 import { type Po, type PoLine, ORDER_STATUS, fmtD } from './types';
 import { CustomerLogo } from '../../components/CustomerLogo';
@@ -21,7 +22,10 @@ const OPEN = ['new', 'pending', 'discussing'];
 export function SaleOrders() {
   const list = useQuery({ queryKey: ['sale-orders'], queryFn: () => api<Po[]>('/sale-orders') });
   const [view, setView] = useState<View>('all');
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const tab = params.get('tab') === 'email' ? 'email' : 'inbox';
+  const email = useEmailInbox();
+  const emailWaiting = (email.data?.items ?? []).filter((x) => x.status === 'to_check' || x.status === 'needs_attention').length;
   const [q, setQ] = useState(params.get('q') ?? '');
   const [adding, setAdding] = useState(false);
   const [uploading, setUploading] = useState(false);
@@ -66,6 +70,11 @@ export function SaleOrders() {
           <button className="btn" onClick={() => setAdding(true)}><i className="ti ti-edit" /> Add manually</button>
         </div>
       </div>
+      <div style={{ display: 'flex', gap: 6, marginBottom: 12 }} role="tablist" aria-label="PO sources">
+        <button role="tab" aria-selected={tab === 'inbox'} className={'btn sm' + (tab === 'inbox' ? ' dark' : '')} onClick={() => setParams({})}><i className="ti ti-inbox" /> PO inbox</button>
+        <button role="tab" aria-selected={tab === 'email'} className={'btn sm' + (tab === 'email' ? ' dark' : '')} onClick={() => setParams({ tab: 'email' })}><i className="ti ti-mail" /> Received by email{emailWaiting ? ` (${emailWaiting})` : ''}</button>
+      </div>
+      {tab === 'email' ? <EmailInbox /> : <>
       <div className="g4">
         {tile('all', 'Total POs', pos.length)}{tile('pending', 'Pending', count('new', 'pending'))}{tile('accepted', 'Accepted', count('accepted'))}{tile('discussing', 'Discussing', count('discussing'))}
       </div>
@@ -113,6 +122,7 @@ export function SaleOrders() {
             {showRe && <table className="tbl" id="rereceived-table" style={{ minWidth: 1220, tableLayout: 'fixed' }}><Cols /><Head /><Section id="sec-re" pairs={rereceived} empty="" {...rowProps} /></table>}
           </div>
         )}
+      </>}
       </>}
       {adding && <AddPo onClose={() => setAdding(false)} />}
       {uploading && <UploadPo onClose={() => setUploading(false)} />}

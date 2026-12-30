@@ -423,3 +423,10 @@ same as `id_counters`), and the new business functions are callable by signed-in
    needed only to freeze. Should confirming also need the uploaded documents?
 4. BR-RWK-004 (rework recalculates RM) is still open: rework orders use no new RM. Should rework issue RM from the BOM like a new order?
 5. BR-MFG-017 (stage-level quantity override after Start partial) is still an assumption from Addendum v2 and is not built. Keep it out?
+
+## 30 Dec 2026 — PO email (branch `po-email`, migration 027)
+Built: Gmail label reading, document sorting (PO / challan / invoice / quotation / certificate / drawing / other), Sale Orders →
+"Received by email" with To check / Needs attention / Done, new-customer and first-sender warnings, drawings kept with the PO,
+Home reminder. All checks pass: database 001–014, API 248, browser suites incl. the new email suite (16/16), zero console errors.
+Not yet live: needs migration 027 applied (approval) and the Gmail app password entered in Render.
+Open for Damini: rules for a corrected PO with the same PO number; linking RFQ drawings to PO lines.

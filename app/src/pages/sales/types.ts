@@ -1,3 +1,4 @@
+import type { FileRef } from '../../lib/api';
 export type PoLine = {
   id: string; lineNo: number | null; itemCode: string; description: string; material: string; qty: number; unit: string; price: number | null; value: number | null;
   deliveryDate: string | null; drawingRef: string; status: string; qtyDispatched: number; orderId: string | null; discussion: string | null; discardReason: string | null;
@@ -6,7 +7,7 @@ export type PoLine = {
 };
 export type Po = {
   id: string; poNo: string; customerId: string | null; customer: string; poDate: string | null; dueDate: string | null; plantNo: string; source: string; file?: import('../../lib/api').FileRef | null;
-  isReReceived: boolean; reReceivedFromId: string | null; contact: { name?: string; phone?: string; email?: string } | null; createdAt: string | null; viewed: boolean; version: number; lines: PoLine[];
+  email?: { from: string; subject: string; receivedAt: string; otherFiles: FileRef[] } | null; isReReceived: boolean; reReceivedFromId: string | null; contact: { name?: string; phone?: string; email?: string } | null; createdAt: string | null; viewed: boolean; version: number; lines: PoLine[];
 };
 export type RouteStage = { stageId?: string; stageName: string; type?: 'inhouse' | 'outsourced'; vendorId?: string; hasQCAfter?: boolean };
 export type Acceptance = {
