@@ -65,6 +65,19 @@ describe('customers', () => {
     expect((await request(app).post('/api/customers').set(staff).send(good)).status).toBe(403);
     expect((await request(app).put('/api/customers/CUS-001').set(staff).send({ ...good, version: 1 })).status).toBe(403);
   });
+  it('C8 India: GST is required (30 Dec rule)', async () => {
+    const r = await request(app).post('/api/customers').set(admin).send({ ...good, gst: '' });
+    expect(r.status).toBe(400); expect(r.body.error.field).toBe('gst'); expect(r.body.error.message).toMatch(/India/);
+  });
+  it('C9 outside India: no GST needed; any GST/PAN typed is dropped; tax ID kept', async () => {
+    const r = await request(app).post('/api/customers').set(admin).send({ ...good, name: 'SPX Flow US, LLC', country: 'United States', gst: 'junk', pan: 'junk', taxId: 'EIN 12-3456789', phone: '+1 704 752 4400' });
+    expect(r.status).toBe(201); expect(r.body).toMatchObject({ country: 'United States', taxId: 'EIN 12-3456789', gst: '', pan: '' });
+  });
+  it('C10 existing customers read as India; customers of one company may share a GST', async () => {
+    expect((await request(app).get('/api/customers').set(admin)).body[0].country).toBe('India');
+    expect((await request(app).post('/api/customers').set(admin).send({ ...good, name: 'KSB Sinnar' })).status).toBe(201);
+    expect((await request(app).post('/api/customers').set(admin).send({ ...good, name: 'KSB Pimpri' })).status).toBe(201);
+  });
   it('C7 unknown customer: 404', async () => {
     expect((await request(app).put('/api/customers/CUS-999').set(admin).send({ ...good, version: 1 })).status).toBe(404);
   });

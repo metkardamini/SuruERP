@@ -9,10 +9,12 @@ import { CustomerLogo } from '../components/CustomerLogo';
 export type Customer = {
   id: string; name: string; code: string; gst: string; pan: string; address: string; shipAddress: string;
   contact: string; phone: string; email: string; terms: string; creditLimit: number | null; active: boolean; version: number;
-  logo?: FileRef | null; logoUrl?: string | null;
+  logo?: FileRef | null; logoUrl?: string | null; country?: string; taxId?: string;
 };
 type Form = Omit<Customer, 'id' | 'version' | 'creditLimit'> & { creditLimit: string };
-const EMPTY: Form = { name: '', code: '', gst: '', pan: '', address: '', shipAddress: '', contact: '', phone: '', email: '', terms: '', creditLimit: '', active: true, logo: null };
+const EMPTY: Form = { name: '', code: '', gst: '', pan: '', address: '', shipAddress: '', contact: '', phone: '', email: '', terms: '', creditLimit: '', active: true, logo: null, country: 'India', taxId: '' };
+const COUNTRIES = ['India', 'United States', 'Germany', 'Belgium', 'United Kingdom', 'Netherlands', 'France', 'Italy', 'Taiwan', 'China', 'Japan', 'Singapore', 'United Arab Emirates', 'Saudi Arabia'];
+export const inIndia = (c?: string) => !c || /^(india|in|bharat)$/i.test(c.trim());
 const TERMS = ['Advance', 'Net 15 days', 'Net 30 days', 'Net 45 days', 'Net 60 days', 'Net 90 days'];
 const toBody = (c: Customer | Form, extra: Partial<Form> = {}) => {
   const f = { ...c, ...extra, logoUrl: undefined } as Form & { creditLimit: string | number | null };
@@ -63,7 +65,7 @@ export function Customers() {
             <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 10 }}>
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 13, fontWeight: 700, display: 'flex', alignItems: 'center', gap: 8 }}><CustomerLogo id={c.id} name={c.name} size={30} />{c.name} <span className="badge">{c.active ? 'Active' : 'Inactive'}</span> <span className="badge">{c.id}</span></div>
-                <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>{c.gst || 'No GST'} · {c.phone || '—'} · {c.contact || '—'}</div>
+                <div style={{ fontSize: 11, color: '#888', marginTop: 2 }}>{inIndia(c.country) ? (c.gst || 'No GST') : `${c.country}${c.taxId ? ' · Tax ID ' + c.taxId : ''}`} · {c.phone || '—'} · {c.contact || '—'}</div>
                 <div style={{ fontSize: 11, color: '#888', marginTop: 1 }}>📍 {c.address || '—'}</div>
                 {shipDiff && <div style={{ fontSize: 11, color: '#888', marginTop: 1 }}>🚚 Ship to: {c.shipAddress}</div>}
                 {c.terms && <div style={{ fontSize: 11, color: '#888', marginTop: 1 }}>Terms: {c.terms}{c.creditLimit != null ? ` · Credit: ₹${c.creditLimit.toLocaleString('en-IN')}` : ''}</div>}
@@ -118,8 +120,14 @@ export function CustomerForm({ initial, prefill, onClose, onSaved }: { initial: 
           <i className="ti ti-info-circle" /> Each plant/location should be a separate customer entry (e.g. "KSB — Pimpri Plant" and "KSB — Chennai Plant"). Invoice, dispatch challan, and GRN will use this customer's details directly.
         </div>
         <div className="fr3">
-          <div className={fg('gst')}><label>GST number <span className="req">*</span></label><input aria-label="GST number" maxLength={15} value={f.gst} onChange={set('gst')} placeholder="27AAAAA0000A1ZX" /></div>
-          <div className={fg('pan')}><label>PAN number</label><input aria-label="PAN number" maxLength={10} value={f.pan} onChange={set('pan')} placeholder="AAAAA0000A" /></div>
+          <div className={fg('country')}><label>Country <span className="req">*</span></label><input aria-label="Country" list="countries" value={f.country ?? 'India'} onChange={set('country')} placeholder="India" />
+            <datalist id="countries">{COUNTRIES.map((c) => <option key={c} value={c} />)}</datalist></div>
+          {inIndia(f.country) ? <>
+            <div className={fg('gst')}><label>GST number <span className="req">*</span></label><input aria-label="GST number" maxLength={15} value={f.gst} onChange={set('gst')} placeholder="27AAAAA0000A1ZX" /></div>
+            <div className={fg('pan')}><label>PAN number</label><input aria-label="PAN number" maxLength={10} value={f.pan} onChange={set('pan')} placeholder="AAAAA0000A" /></div>
+          </> : <div className={fg('taxId')} style={{ gridColumn: 'span 2' }}><label>Tax ID <span style={{ fontWeight: 400, color: '#888' }}>(optional — GST applies only in India)</span></label><input aria-label="Tax ID" maxLength={40} value={f.taxId ?? ''} onChange={set('taxId')} placeholder="e.g. EIN / VAT number" /></div>}
+        </div>
+        <div className="fr3">
           <div className={fg('creditLimit')}><label>Credit limit (₹)</label><input aria-label="Credit limit" value={f.creditLimit} onChange={set('creditLimit')} placeholder="e.g. 10,00,000" /></div>
         </div>
         <div className={fg('address')}><label>Billing address <span className="req">*</span></label><textarea aria-label="Billing address" rows={2} value={f.address} onChange={set('address')} placeholder="Full billing address including city, state, PIN" /></div>
