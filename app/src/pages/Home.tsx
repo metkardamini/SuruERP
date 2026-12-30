@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { useEmailInbox } from './sales/EmailInbox';
 import { api } from '../lib/api';
 import { useAuth } from '../auth/AuthContext';
 import type { Order, QueueRow } from './production/types';
@@ -56,6 +57,7 @@ export function Home() {
   const products = useList<unknown[]>('products', '/products', isAdmin);
   const customers = useList<{ active: boolean }[]>('customers', '/customers', isAdmin);
   const vendors = useList<{ active: boolean }[]>('suppliers', '/suppliers', isAdmin);
+  const email = useEmailInbox(can('poinbox'));
   const tools = useList<Tool[]>('tools', '/tools', isAdmin && can('fgtools'));
 
   const t = today();
@@ -180,5 +182,11 @@ export function Home() {
         <Tile label="Vendors" value={<span style={{ fontSize: 17 }}>{vendors.data?.filter((v) => v.active).length ?? '—'}</span>} sub="active" to="/vendors" />
         <Tile label="Admin hub" value={<span style={{ fontSize: 13, fontWeight: 700 }}>Users · Settings</span>} to="/admin" /></div></>;
   }
-  return <div className="home">{body}</div>;
+  const waiting = (email.data?.items ?? []).filter((x) => x.status === 'to_check' || x.status === 'needs_attention');
+  const lateMail = waiting.filter((x) => x.overdue).length;
+  return <div className="home">
+    {waiting.length > 0 && <Link to="/sale-orders?tab=email" data-testid="email-reminder" style={{ display: 'block', textDecoration: 'none', borderRadius: 8, padding: '10px 14px', marginBottom: 12, fontSize: 13,
+      background: lateMail ? '#FCEBEB' : 'var(--accent-soft)', color: lateMail ? '#791F1F' : 'var(--accent-ink)' }}>
+      <i className="ti ti-mail" /> <strong>{waiting.length} document{waiting.length === 1 ? '' : 's'} received by email</strong> waiting to be checked{lateMail ? ` — ${lateMail} waiting more than 1 working day` : ''}. Open →</Link>}
+    {body}</div>;
 }

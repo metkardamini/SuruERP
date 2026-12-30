@@ -1,0 +1,140 @@
+import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { Link } from 'react-router-dom';
+import { api, openFile, type FileRef } from '../../lib/api';
+import { useAuth } from '../../auth/AuthContext';
+import { useToast } from '../../lib/toast';
+import { AddPo, type PoRead } from './AddPo';
+
+// Sale Orders → Email: customer POs that arrived in the Gmail label. A PO waits in "To check" until a person opens it
+// (the PO form, filled in) and presses Add; anything else waits in "Needs attention". Nothing is added automatically.
+export type EmailItem = {
+  id: string; status: 'to_check' | 'needs_attention' | 'added' | 'discarded'; docType: string; docLabel: string; receivedAt: string | null; from: string; fromName: string;
+  subject: string; bodyText: string; file: FileRef | null; otherFiles: FileRef[]; problem: string | null; poNo: string; customerName: string; lineCount: number;
+  customer: { id: string; name: string; confidence: string; by?: string } | null; newCustomer: boolean; duplicateOf: { id: string; poNo: string } | null; newSender: boolean;
+  overdue: boolean; poId: string | null; decidedBy: string | null; decidedAt: string | null; discardReason: string | null;
+};
+export type Mailbox = { connected: boolean; serverReady: boolean; label: string; doneLabel: string; startedAt?: string; lastCheckAt?: string | null; lastOkAt?: string | null; lastError?: string | null; connectedBy?: string | null };
+export type EmailInboxData = { mailbox: Mailbox; items: EmailItem[] };
+export const useEmailInbox = (on = true) => useQuery({ queryKey: ['email-inbox'], queryFn: () => api<EmailInboxData>('/email-inbox'), enabled: on, refetchInterval: 60_000 });
+
+const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
+const ago = (d: string | null | undefined) => { if (!d) return 'never'; const m = Math.round((Date.now() - new Date(d).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+const READABLE = /\.(pdf|png|jpe?g|webp)$/i;
+type View = 'to_check' | 'needs_attention' | 'done';
+type Check = { file: FileRef | null; read: PoRead | null; problem: { message: string } | null; intakeId: string; newSender: boolean };
+
+export function EmailInbox() {
+  const { can } = useAuth();
+  const q = useEmailInbox();
+  const qc = useQueryClient(); const toast = useToast();
+  const [view, setView] = useState<View>('to_check');
+  const [checking, setChecking] = useState<Check | null>(null);
+  const [discarding, setDiscarding] = useState<EmailItem | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState('');
+  const items = q.data?.items ?? [];
+  const n = (s: string) => items.filter((x) => x.status === s).length;
+  const shown = items.filter((x) => (view === 'done' ? ['added', 'discarded'].includes(x.status) : x.status === view));
+
+  const open = async (it: EmailItem, reread: boolean) => {
+    setErr(''); setBusy(it.id);
+    try {
+      const r = await api<Omit<Check, 'newSender'>>(`/email-inbox/${it.id}/${reread ? 'read' : 'check'}`, reread ? { method: 'POST' } : undefined);
+      setChecking({ ...r, newSender: it.newSender });
+    } catch (e) { setErr((e as Error).message); } finally { setBusy(null); }
+  };
+  const connect = useMutation({ mutationFn: () => api<Mailbox>('/email-inbox/connect', { method: 'POST' }),
+    onSuccess: () => { toast('Mailbox connected. It is checked every few minutes.'); setTimeout(() => void qc.invalidateQueries({ queryKey: ['email-inbox'] }), 3000); void qc.invalidateQueries({ queryKey: ['email-inbox'] }); },
+    onError: (e) => setErr((e as Error).message) });
+  const checkNow = useMutation({ mutationFn: () => api<{ recorded: number; ok: boolean; error?: string } | null>('/email-inbox/check', { method: 'POST' }),
+    onSuccess: (r) => { void qc.invalidateQueries({ queryKey: ['email-inbox'] }); toast(!r ? 'A check is already running.' : r.ok ? `Checked: ${r.recorded} new document${r.recorded === 1 ? '' : 's'}.` : `The check failed: ${r.error}`); },
+    onError: (e) => setErr((e as Error).message) });
+
+  const mb = q.data?.mailbox;
+  return (
+    <div>
+      <MailboxStrip mb={mb} isAdmin={can('adminhub')} onConnect={() => connect.mutate()} connecting={connect.isPending} onCheck={() => checkNow.mutate()} checking={checkNow.isPending} />
+      {(err || q.error) && <div className="serr show" role="alert">{err || (q.error as Error).message}</div>}
+      <div style={{ display: 'flex', gap: 6, margin: '10px 0' }} role="tablist">
+        {([['to_check', `To check (${n('to_check')})`], ['needs_attention', `Needs attention (${n('needs_attention')})`], ['done', 'Done']] as [View, string][]).map(([v, label]) => (
+          <button key={v} role="tab" aria-selected={view === v} className={'btn sm' + (view === v ? ' dark' : '')} onClick={() => setView(v)}>{label}</button>))}
+      </div>
+      <div className="panel" style={{ overflowX: 'auto' }}>
+        {q.isLoading ? <div className="empty">Loading…</div> : !shown.length ? <div className="empty" style={{ padding: 16 }}>{view === 'to_check' ? 'No emailed POs waiting.' : view === 'needs_attention' ? 'Nothing needs attention.' : 'Nothing handled yet.'}</div> : (
+          <table className="tbl" id="email-inbox"><thead><tr><th style={{ width: 120 }}>Received</th><th>From</th><th>Document</th><th>Customer</th><th style={{ width: 230 }}>{view === 'done' ? 'Result' : 'Action'}</th></tr></thead>
+            <tbody>{shown.map((it) => (
+              <tr key={it.id} data-email-id={it.id}>
+                <td style={{ fontSize: 12 }}>{when(it.receivedAt)}{it.overdue && <div><span className="badge red">Waiting over 1 day</span></div>}</td>
+                <td style={{ fontSize: 12 }}><div style={{ fontWeight: 600 }}>{it.fromName || it.from}</div>{it.fromName && <div style={{ color: '#888', fontSize: 11 }}>{it.from}</div>}
+                  <div style={{ color: '#666', fontSize: 11, marginTop: 2 }}>{it.subject || '(no subject)'}</div></td>
+                <td style={{ fontSize: 12 }}>
+                  {it.docType === 'purchase_order' && it.status !== 'needs_attention' ? <div><strong>PO {it.poNo || '(no number read)'}</strong> · {it.lineCount} line{it.lineCount === 1 ? '' : 's'}</div> : <div><span className="badge amber">{it.docLabel}</span></div>}
+                  {it.problem && it.status === 'needs_attention' && <div style={{ color: '#854F0B', fontSize: 11, marginTop: 3 }}>{it.problem}</div>}
+                  <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 3 }}>
+                    {it.file && <a href="#" onClick={(e) => { e.preventDefault(); void openFile(it.file!); }} style={{ fontSize: 11 }}><i className="ti ti-file" /> {it.file.name}</a>}
+                    {it.otherFiles.map((f) => <a key={f.path} href="#" onClick={(e) => { e.preventDefault(); void openFile(f); }} style={{ fontSize: 11 }}><i className="ti ti-ruler" /> {f.name}</a>)}
+                  </div>
+                  {it.docType === 'none' && it.bodyText && <details style={{ fontSize: 11, marginTop: 3 }}><summary>Email text</summary><div style={{ whiteSpace: 'pre-wrap', color: '#555' }}>{it.bodyText}</div></details>}
+                </td>
+                <td style={{ fontSize: 12 }}>
+                  {it.docType !== 'purchase_order' ? '—' : it.customer ? <><div style={{ fontWeight: 600 }}>{it.customer.name}</div>{it.customer.confidence !== 'exact' && <div style={{ fontSize: 11, color: '#854F0B' }}>{it.customer.by === 'email' ? 'Matched by email address — check' : 'Close match — check'}</div>}</>
+                    : <><span className="badge red">New customer</span><div style={{ fontSize: 11, color: '#666', marginTop: 2 }}>{it.customerName}</div></>}
+                  {it.duplicateOf && <div><span className="badge" style={{ background: '#F3E8FB', color: '#6B2FA0' }}>Re-received PO</span></div>}
+                  {it.newSender && it.status === 'to_check' && <div style={{ fontSize: 11, color: '#A32D2D', marginTop: 3 }}><i className="ti ti-alert-triangle" /> First PO from this sender</div>}
+                </td>
+                <td>
+                  {it.status === 'to_check' && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    <button className="btn sm primary" disabled={busy === it.id} onClick={() => void open(it, false)}>{busy === it.id ? 'Opening…' : 'Check & add'}</button>
+                    <button className="btn sm" onClick={() => setDiscarding(it)}>Discard</button></div>}
+                  {it.status === 'needs_attention' && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                    {it.file && READABLE.test(it.file.name) && <button className="btn sm" disabled={busy === it.id} onClick={() => void open(it, true)}>{busy === it.id ? 'Reading…' : 'Read as a PO'}</button>}
+                    <button className="btn sm" onClick={() => setDiscarding(it)}>Not needed</button></div>}
+                  {it.status === 'added' && <div style={{ fontSize: 12 }}>Added as {it.poId ? <Link to={`/sale-orders/${it.poId}`}>PO {it.poNo || it.poId}</Link> : 'a PO'}<div style={{ fontSize: 11, color: '#888' }}>{it.decidedBy} · {when(it.decidedAt)}</div></div>}
+                  {it.status === 'discarded' && <div style={{ fontSize: 12 }}>Discarded: {it.discardReason}<div style={{ fontSize: 11, color: '#888' }}>{it.decidedBy} · {when(it.decidedAt)}</div></div>}
+                </td>
+              </tr>))}</tbody></table>)}
+      </div>
+      {checking && <AddPo onClose={() => { setChecking(null); void qc.invalidateQueries({ queryKey: ['email-inbox'] }); }} read={checking.read} file={checking.file} problem={checking.problem?.message ?? null}
+        intakeId={checking.intakeId} note={checking.newSender ? 'This is the first PO from this email address. Confirm with the customer before accepting any line.' : undefined} />}
+      {discarding && <Discard item={discarding} onClose={() => setDiscarding(null)} />}
+    </div>
+  );
+}
+
+function MailboxStrip({ mb, isAdmin, onConnect, connecting, onCheck, checking }: { mb?: Mailbox; isAdmin: boolean; onConnect: () => void; connecting: boolean; onCheck: () => void; checking: boolean }) {
+  if (!mb) return null;
+  const box = { borderRadius: 8, padding: '8px 12px', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' } as const;
+  if (!mb.serverReady) return <div data-testid="mailbox-strip" style={{ ...box, background: '#F2F2F7', color: '#555' }}><span><i className="ti ti-mail-off" /> Email is not set up on the server yet. POs can still be uploaded or added by hand.</span></div>;
+  if (!mb.connected) return <div data-testid="mailbox-strip" style={{ ...box, background: '#FFF3E0', color: '#854F0B' }}><span><i className="ti ti-mail" /> The mailbox is ready to connect. Only mail arriving after connecting is read.</span>
+    {isAdmin ? <button className="btn sm primary" onClick={onConnect} disabled={connecting}>{connecting ? 'Connecting…' : 'Connect mailbox'}</button> : <span>Ask Admin to connect it.</span>}</div>;
+  return (
+    <div data-testid="mailbox-strip" style={{ ...box, background: mb.lastError ? '#FCEBEB' : 'var(--accent-soft)', color: mb.lastError ? '#791F1F' : 'var(--accent-ink)' }}>
+      <span><i className="ti ti-mail-check" /> Reading the Gmail label <strong>{mb.label}</strong> every few minutes · last checked {ago(mb.lastCheckAt)}
+        {mb.lastError && <> · <strong>Last check failed:</strong> {mb.lastError}</>}</span>
+      <button className="btn sm" onClick={onCheck} disabled={checking}>{checking ? 'Checking…' : 'Check now'}</button>
+    </div>
+  );
+}
+
+function Discard({ item, onClose }: { item: EmailItem; onClose: () => void }) {
+  const qc = useQueryClient(); const toast = useToast();
+  const [text, setText] = useState(''); const [err, setErr] = useState('');
+  const go = useMutation({ mutationFn: () => api(`/email-inbox/${item.id}/discard`, { method: 'POST', body: { reason: text } }),
+    onSuccess: () => { void qc.invalidateQueries({ queryKey: ['email-inbox'] }); toast('Moved to Done. The email stays in Gmail.'); onClose(); },
+    onError: (e) => setErr((e as Error).message) });
+  return (
+    <div className="modal-bg open" role="dialog" aria-label="Discard emailed document">
+      <form className="modal" onSubmit={(e) => { e.preventDefault(); setErr(''); if (!text.trim()) { setErr('Enter the reason.'); return; } go.mutate(); }}>
+        <div className="mh"><span className="mt">{item.status === 'to_check' ? 'Discard' : 'Not needed'} — {item.file?.name ?? item.subject}</span><button type="button" className="xb" onClick={onClose}>✕</button></div>
+        {err && <div className="serr show" role="alert">{err}</div>}
+        <div className={'fg' + (err ? ' bad' : '')}><label>Reason <span className="req">*</span></label>
+          <textarea aria-label="Reason" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Not a PO; duplicate of an earlier email; spam" /></div>
+        <div style={{ display: 'flex', gap: 8, justifyContent: 'flex-end' }}>
+          <button type="button" className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn danger" disabled={go.isPending}>Discard</button>
+        </div>
+      </form>
+    </div>
+  );
+}

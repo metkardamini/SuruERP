@@ -377,3 +377,20 @@ Checks: `supabase/tests/012_production_2_checks.sql`, 20 checks, all PASS on liv
 | `save_dispatch_details`, `delete_draft_dispatch` | Admin, Dispatch | Draft or dispatched only / draft only |
 
 Run every check on a throw-away Postgres: `supabase/local/run.sh` (needs `PGHOST`, `PGPORT`, `PGUSER` of a superuser).
+
+## PO email (migration 027, 30 Dec 2026)
+Customer POs emailed to suru.s.industries@gmail.com. A Gmail filter puts them under the label `ERP-PO`; the API reads only that label
+every 3 minutes over IMAP (Google app password) and moves each processed email to `ERP-Done`. Nothing else in the inbox is read.
+
+- `private.mailbox` — the mailbox login (a separate Supabase user, not a staff member) and its last check / last error.
+- `public.email_intake` (`EML-xxxxx`) — one row per document: `to_check` (a readable PO), `needs_attention` (not a PO, unsure,
+  unreadable, nothing attached), `added` (became a PO in the inbox; `po_id`), `discarded` (reason required). Nobody writes the table
+  directly; only these functions:
+  - `connect_mailbox(secret)` — Admin; sets up the mailbox login. Only mail arriving after this is read.
+  - `email_intake_record(...)` / `mailbox_heartbeat(...)` — the mailbox login only; the same email is never recorded twice.
+  - `email_intake_discard(id, reason)`, `email_intake_mark_added(id, po_id)` — PO inbox permission; only while still open.
+- The PO keeps a link to its email in `purchase_orders.extra.email`, including CAD drawings that came with it (`otherFiles`).
+- A PO from an unknown sender opens with "Add as new customer"; Add stays blocked until a customer is chosen. Decisions on lines
+  (accept / defer / discuss) are made only after it is in the PO inbox, as before.
+- Home shows a reminder for documents waiting; it turns red after 1 working day (Sundays not counted).
+- Checks: `supabase/tests/014_po_email_checks.sql` (19), API `test/email.test.ts` (EM1–EM12), browser `tests/react/test_email.py` (16).

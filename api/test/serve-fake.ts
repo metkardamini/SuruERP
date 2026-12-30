@@ -5,6 +5,8 @@ import { setDbFactory } from '../src/lib/supabase.js';
 import { makeFakeDb } from './fakeDb.js';
 import { setPoReader } from '../src/routes/poread.js';
 import { ApiError } from '../src/lib/errors.js';
+import MailComposer from 'nodemailer/lib/mail-composer/index.js';
+import { setMailSourceFactory, type MailSource } from '../src/lib/mailbox.js';
 
 const fake = makeFakeDb();
 setDbFactory(fake.factory);
@@ -20,6 +22,7 @@ if (process.env.FAKE_RERECEIVED) {
 }
 // Stand-in for Claude reading a PO (no API key in tests): a file named *unreadable* fails like a bad scan.
 setPoReader(async ({ name }) => {
+  if (/challan/i.test(name)) return { documentType: 'delivery_challan', customer: '', poNumber: '', poDate: '', dueDate: '', plantNo: '', contact: { name: '', phone: '', email: '' }, items: [] };
   if (/unreadable/i.test(name)) throw new ApiError(502, 'ai_failed', 'The PO could not be read automatically. Fill in the details by hand — the file is still attached.');
   if (/newcustomer/i.test(name)) return { customer: 'KSB Limited', customerGstin: '27AAACK9999B1Z3', customerAddress: 'Mumbai-Pune Road, Pimpri, Pune 411018', poNumber: '4508095751', poDate: '15.12.2026', dueDate: '20.01.2027', plantNo: 'P14',
     contact: { name: 'Mr Joshi', phone: '9822000000', email: 'joshi@ksb.example' }, items: [{ lineNo: '00010', itemCode: '05507538', description: 'PIPE UNION 1X2,SW', qty: 2, unit: 'PC', price: 567, drawingRef: '', delivDate: '20.01.2027' }] };
@@ -30,6 +33,22 @@ setPoReader(async ({ name }) => {
     items: [{ lineNo: '00010', itemCode: '0DEMO-PRD-001', description: 'Demo shaft', qty: 30, unit: 'PC', price: 1250, drawingRef: 'D-1 REV 2', delivDate: '31.12.2026' },
       { lineNo: '00020', itemCode: 'NEW-888', description: 'New sleeve', qty: 6, unit: 'NOS', price: 300, drawingRef: '', delivDate: '15.01.2027' }] };
 });
+// FAKE_EMAIL=1 (30 Dec): the Gmail label holds four emails — a PO with a drawing, a PO from a new customer, a challan, a mail with nothing attached.
+if (process.env.FAKE_EMAIL) {
+  Object.assign(process.env, { MAILBOT_SECRET: 's'.repeat(48), GMAIL_USER: 'suru.s.industries@gmail.com', GMAIL_APP_PASSWORD: 'abcdefghijklmnop' });
+  fake.tables.customers[0].email = 'purchase@demo.in';
+  const at = Date.now() + 60_000;
+  const mails = await Promise.all([
+    { id: '<e1@demo.in>', from: 'Ms Rao <rao@demo.in>', subject: 'PO 4500888', files: [['PO-4500888.pdf', 'application/pdf'], ['shaft-D1.dwg', 'application/acad']] },
+    { id: '<e2@ksb.example>', from: 'Mr Joshi <joshi@ksb.example>', subject: 'Purchase Order 4508095751', files: [['newcustomer-PO.pdf', 'application/pdf']] },
+    { id: '<e3@demo.in>', from: 'Ms Rao <rao@demo.in>', subject: 'Material sent', files: [['Challan-55.pdf', 'application/pdf']] },
+    { id: '<e4@demo.in>', from: 'Ms Rao <rao@demo.in>', subject: 'PO follows', files: [] },
+  ].map((m, i) => new MailComposer({ from: m.from, to: 'suru.s.industries@gmail.com', subject: m.subject, messageId: m.id, date: new Date(at + i * 1000), text: 'Please see attached. PO will follow.',
+    attachments: m.files.map(([filename, contentType]) => ({ filename, contentType, content: Buffer.from('%PDF-1.4 ' + filename) })) }).compile().build()));
+  const label = new Map(mails.map((m, i) => [i + 1, m]));
+  const src: MailSource = { open: async () => undefined, close: async () => undefined, list: async () => [...label.keys()], fetch: async (uid) => label.get(uid)!, done: async (uid) => { label.delete(uid); } };
+  setMailSourceFactory(() => src);
+}
 const port = Number(process.env.PORT ?? 8787);
 const server = express();
 // Stand-in for Supabase Storage's signed upload link: the browser PUTs the file here with the one-use token.

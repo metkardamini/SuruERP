@@ -40,7 +40,8 @@ const toLine = (i: ItemRow, o?: OrderRow) => ({
 });
 const toPo = (p: PoRow, lines: ReturnType<typeof toLine>[]) => ({
   id: p.id, poNo: p.po_no, customerId: p.customer_id, customer: p.customer_name ?? '', poDate: p.po_date, dueDate: p.due_date, plantNo: p.plant_no ?? '',
-  source: p.source ?? 'manual', file: (p.extra?.file as FileRef | undefined) ?? null, isReReceived: p.is_re_received, reReceivedFromId: p.re_received_from_id,
+  source: p.source ?? 'manual', file: (p.extra?.file as FileRef | undefined) ?? null,
+  email: (p.extra?.email as { from: string; subject: string; receivedAt: string; otherFiles: FileRef[] } | undefined) ?? null, isReReceived: p.is_re_received, reReceivedFromId: p.re_received_from_id,
   contact: (p.extra?.contact as { name?: string; phone?: string; email?: string }) ?? null, createdAt: p.created_at ?? null, viewed: !!p.extra?.viewedAt, version: p.version, lines,
 });
 
@@ -90,6 +91,7 @@ const PoInput = z.object({
   contact: z.object({ name: blank, phone: blank, email: blank }).optional().default({ name: '', phone: '', email: '' }),
   lines: z.array(LineInput).optional().default([]),
   source: z.enum(['manual', 'uploaded']).optional().default('manual'), file: FileRef.nullable().optional().default(null),
+  intakeId: z.string().trim().max(30).optional(), // the emailed document this PO comes from
 }).superRefine((p, k) => {
   // Same order of checks and the same messages as the original Add PO manually window.
   const head = !p.customerId ? 'customerId' : !p.poNo ? 'poNo' : !p.dueDate ? 'dueDate' : null;
@@ -116,6 +118,13 @@ saleOrderRoutes.post('/', async (req, res, next) => {
   try {
     const { db } = ctx(req);
     const p = parse(PoInput, req.body);
+    if (p.intakeId) {
+      // a PO from an email: refuse before saving if someone already handled that email
+      const e = await db.from('email_intake').select('id,status').eq('id', p.intakeId);
+      const row = ((e.data as { status: string }[]) ?? [])[0];
+      if (!row) throw new ApiError(404, 'not_found', 'The emailed document was not found.');
+      if (!['to_check', 'needs_attention'].includes(row.status)) throw new ApiError(409, 'bad_state', 'This emailed PO was already added or discarded by someone else.');
+    }
     const r = await db.rpc('create_purchase_order', { p: {
       poNo: p.poNo, customerId: p.customerId, poDate: p.poDate || null, dueDate: p.dueDate, plantNo: p.plantNo, contact: p.contact, source: p.source,
       lines: p.lines.map((l) => ({ ...l, lineNo: l.lineNo ?? undefined })),
@@ -129,6 +138,10 @@ saleOrderRoutes.post('/', async (req, res, next) => {
       // keep the customer's original PO with it (uploaded POs)
       const f = await db.rpc('attach_po_file', { p_po_id: r.data as string, p_file: p.file });
       if (f.error) throw fromDb(f.error, 'purchase order');
+    }
+    if (p.intakeId) {
+      const m = await db.rpc('email_intake_mark_added', { p_id: p.intakeId, p_po_id: r.data as string });
+      if (m.error) throw fromDb(m.error, 'emailed document');
     }
     res.status(201).json((await loadPos(db, r.data as string))[0]);
   } catch (e) { next(e); }

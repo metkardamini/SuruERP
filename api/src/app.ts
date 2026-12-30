@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import { config } from './lib/config.js';
 import { ApiError } from './lib/errors.js';
 import { requireStaff } from './lib/auth.js';
+import { emailInboxRoutes } from './routes/emailinbox.js';
 import { apiLimit, poReadLimit, publicLimit } from './lib/limits.js';
 import { logError, requestLog } from './lib/log.js';
 import { publicRoutes } from './routes/public.js';
@@ -60,6 +61,7 @@ export function buildApp() {
   app.use('/api/drawings', drawingRoutes);
   app.use('/api/job-work', jobWorkRoutes);
   app.use('/api/po-read', poReadLimit(), poReadRoutes);
+  app.use('/api/email-inbox', emailInboxRoutes);
   // A screen that crashed in someone's browser reports itself here, so it shows up in the server log.
   app.post('/api/client-errors', (req, res) => {
     const b = (req.body ?? {}) as Record<string, unknown>; const cut = (v: unknown, n: number) => String(v ?? '').slice(0, n);

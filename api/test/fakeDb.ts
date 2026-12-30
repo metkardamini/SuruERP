@@ -72,6 +72,7 @@ export function makeFakeDb() {
     rm_lots: [{ id: 'LOT-00001', rm_stock_id: 'STK-0001', rm_order_id: null, supplier_id: 'SUP-001', grn_ref: 'GRN-1', heat_no: 'HT-77', tc_status: 'received', received_on: '2026-12-09', qty_received: 100, qty_accepted: 0, qty_rejected: 0, unit: 'kg', status: 'awaiting_inspection', created_at: '2026-12-09T05:00:00Z' }],
     fg_batches: [],
     rejected_items: [],
+    email_intake: [],
     company_settings: [{ id: 1, name: 'Suru Industries', short_name: 'S', tagline: 'Precision Manufacturing', address: 'Malegaon MIDC, Sinnar', gst: null, pan: null, phone: null, email: null, brand_color: '#F5C518', version: 1 }],
   };
   const inUse = new Set(['STG-003']); // a stage referenced by an order
@@ -80,6 +81,9 @@ export function makeFakeDb() {
   const DEMO_PINS: Record<string, string> = { 'ST-001': '1111', 'ST-003': '3333', 'ST-004': '4444', 'ST-005': '5005', 'ST-020': '2020' };
   const pinOf = (id: string) => pins[id] ?? DEMO_PINS[id];
   const logins: Record<string, { n: number; until: number }> = {};
+  // Migration 027: the separate mailbox login (not a staff member) that records emailed POs.
+  const mailbox: Row = { secret: '', startedAt: null as string | null, lastCheckAt: null, lastOkAt: null, lastError: null, lastCount: 0, connectedBy: null };
+  const MAILBOT: Row = { id: 'MAILBOX', name: 'PO email', role: 'mailbot', stages: [], active: true, mailbot: true };
   const unique: Record<string, string[]> = { suppliers: ['code'], stages_master: ['name'] };
   const keyOf: Record<string, string[]> = { role_permissions: ['role', 'area'], supplier_bank_details: ['supplier_id'] };
 
@@ -138,7 +142,7 @@ export function makeFakeDb() {
     // Tokens are either the short test names below or a JWT whose `sub` is the staff ID (browser tests).
     let sub = '';
     if (token && token.split('.').length === 3) { try { sub = JSON.parse(Buffer.from(token.split('.')[1], 'base64url').toString()).sub; } catch { /* not a JWT */ } }
-    const me = staff.find((s) => token && (s.token === token || s.id === sub));
+    const me: Row | undefined = staff.find((s) => token && (s.token === token || s.id === sub)) ?? (mailbox.secret && (sub === 'MAILBOX' || token === 'tok-mailbot') ? MAILBOT : undefined);
     const err = (message: string, code: string) => ({ data: null, error: { message, code } });
     const pub = (s: Row) => { const { token: _t, ...p } = s; return p; };
 
@@ -155,6 +159,46 @@ export function makeFakeDb() {
         const minutes = l.n === 5 ? 15 : l.n === 10 ? 30 : 60; l.until = Date.now() + minutes * 60000; return ok({ ok: false, reason: 'locked', minutes });
       }
       if (!me) return err('JWT expired', 'PGRST301');
+      // Migration 027: PO email
+      if (name === 'mailbox_status') return { data: !(can(me, 'poinbox') || me.mailbot) ? null : mailbox.secret ? { connected: true, startedAt: mailbox.startedAt, connectedBy: mailbox.connectedBy,
+        lastCheckAt: mailbox.lastCheckAt, lastOkAt: mailbox.lastOkAt, lastError: mailbox.lastError, lastCount: mailbox.lastCount } : { connected: false }, error: null };
+      if (name === 'connect_mailbox') {
+        if (me.mailbot || !can(me, 'adminhub')) return err('NOT_ALLOWED: Only Admin can connect the mailbox.', 'P0001');
+        if (String(args.p_secret ?? '').length < 32) return err('INVALID: The mailbox password on the server is missing or too short.', 'P0001');
+        if (!mailbox.secret) mailbox.startedAt = new Date().toISOString();
+        Object.assign(mailbox, { secret: args.p_secret, connectedBy: me.name });
+        return rpc('mailbox_status');
+      }
+      if (name === 'mailbox_heartbeat') {
+        if (!me.mailbot) return err('NOT_ALLOWED: Only the mailbox login can report a mailbox check.', 'P0001');
+        Object.assign(mailbox, { lastCheckAt: new Date().toISOString(), lastCount: args.p_count ?? 0, lastError: args.p_ok ? null : args.p_error }, args.p_ok ? { lastOkAt: new Date().toISOString() } : {});
+        return { data: null, error: null };
+      }
+      if (name === 'email_intake_known') return { data: !!me.mailbot && tables.email_intake.some((r) => r.message_id === args.p_message_id), error: null };
+      if (name === 'email_intake_record') {
+        if (!me.mailbot) return err('NOT_ALLOWED: Only the mailbox login can record emails.', 'P0001');
+        if (tables.email_intake.some((r) => r.message_id === args.p_message_id)) return { data: 0, error: null };
+        (args.p_rows as Row[]).forEach((r, i) => tables.email_intake.push({ id: `EML-${String(tables.email_intake.length + 1).padStart(5, '0')}`, message_id: args.p_message_id, part: i + 1,
+          mail_from: String(args.p_from).trim().toLowerCase(), from_name: args.p_from_name || null, subject: args.p_subject, received_at: args.p_received_at, body_text: String(args.p_body ?? '').slice(0, 2000),
+          status: r.status ?? 'needs_attention', doc_type: r.docType ?? 'other', file: r.file ?? null, other_files: r.otherFiles ?? [], read: r.read ?? null, problem: r.problem ?? null,
+          po_id: null, decided_by: null, decided_at: null, discard_reason: null, version: 1 }));
+        return { data: (args.p_rows as Row[]).length, error: null };
+      }
+      if (name === 'email_intake_discard' || name === 'email_intake_mark_added') {
+        if (!can(me, 'poinbox')) return err('NOT_ALLOWED: You do not have access to the PO inbox.', 'P0001');
+        if (name === 'email_intake_discard' && !String(args.p_reason ?? '').trim()) return err('INVALID: Enter the reason.', 'P0001');
+        const r = tables.email_intake.find((x) => x.id === args.p_id);
+        if (!r) return err('NOT_FOUND: Email document not found.', 'P0001');
+        if (!['to_check', 'needs_attention'].includes(r.status)) return err('BAD_STATE: This document was already handled.', 'P0001');
+        Object.assign(r, { decided_by: me.name, decided_at: new Date().toISOString() }); r.version++;
+        if (name === 'email_intake_discard') { Object.assign(r, { status: 'discarded', discard_reason: String(args.p_reason).trim() }); return { data: null, error: null }; }
+        const po = tables.purchase_orders.find((x) => x.id === args.p_po_id);
+        if (!po) return err('NOT_FOUND: Purchase order not found.', 'P0001');
+        Object.assign(r, { status: 'added', po_id: po.id });
+        po.extra = { ...(po.extra ?? {}), email: { intakeId: r.id, from: r.mail_from, subject: r.subject, receivedAt: r.received_at, otherFiles: r.other_files } };
+        return { data: null, error: null };
+      }
+      if (me.mailbot) return err('NOT_ALLOWED: The mailbox login cannot do this.', 'P0001');
       // Migration 026: steps that used to be direct table writes.
       if (['set_po_contact', 'attach_po_file', 'edit_rm_order', 'cancel_rm_order', 'save_dispatch_details', 'delete_draft_dispatch'].includes(name)) {
         const no = (c: string, m: string) => err(`${c}: ${m}`, 'P0001');
@@ -833,6 +877,8 @@ export function makeFakeDb() {
           }),
           rm_lot_balance: () => tables.rm_lots.map((l) => ({ rm_lot_id: l.id, rm_stock_id: l.rm_stock_id, heat_no: l.heat_no, status: l.status, unit: l.unit, on_hand: sum((m) => m.rm_lot_id === l.id) })),
         };
+        if (table === 'email_intake' && q.op === 'select' && !(can(me, 'poinbox') || me.mailbot)) return { data: [], error: null };
+        if (me.mailbot && table !== 'email_intake') return { data: q.op === 'select' ? [] : null, error: q.op === 'select' ? null : { message: 'permission denied', code: '42501' } };
         const t = views[table] ? views[table]() : tables[table];
         const match = (r: Row) => q.filters.every(([c, v]: [string, unknown]) => r[c] === v);
         const shape = (r: Row) => {
@@ -896,8 +942,14 @@ export function makeFakeDb() {
     const storage = { from: (bucket: string) => ({
       upload: async (path: string, body: Buffer, o: { contentType?: string } = {}) => {
         if (!me) return err('JWT expired', 'PGRST301');
+        if (me.mailbot && !path.startsWith('po/email/')) return err('new row violates row-level security policy', '403');
         if (files.has(`${bucket}/${path}`)) return err('The resource already exists', '409');
         files.set(`${bucket}/${path}`, { body, type: o.contentType }); return { data: { path }, error: null };
+      },
+      download: async (path: string) => {
+        if (!me) return err('JWT expired', 'PGRST301');
+        const f = files.get(`${bucket}/${path}`); if (!f || me.mailbot) return err('Object not found', '404');
+        return { data: new Blob([new Uint8Array(f.body)], { type: f.type }), error: null };
       },
       createSignedUploadUrl: async (path: string) => {
         if (!me) return err('JWT expired', 'PGRST301');
@@ -910,6 +962,10 @@ export function makeFakeDb() {
     }) };
     // Supabase Auth: the hidden password (never the PIN) opens a session; the token is a JWT whose `sub` is the staff ID.
     const auth = { signInWithPassword: async ({ email, password }: { email: string; password: string }) => {
+      const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url');
+      if (email === 'mailbox@system.suruerp.invalid') return mailbox.secret && password === mailbox.secret
+        ? { data: { session: { access_token: `${b64({ alg: 'HS256' })}.${b64({ sub: 'MAILBOX', role: 'authenticated' })}.c2ln`, refresh_token: 'r-mailbox' } }, error: null }
+        : { data: { session: null }, error: { message: 'Invalid login credentials' } };
       const s = staff.find((x) => `${x.id.toLowerCase()}@staff.suruerp.invalid` === email);
       if (!s || password !== `secret-${s.id}`) return { data: { session: null }, error: { message: 'Invalid login credentials' } };
       const b = (o: object) => Buffer.from(JSON.stringify(o)).toString('base64url'); const exp = Math.floor(Date.now() / 1000) + 3600;
@@ -922,5 +978,5 @@ export function makeFakeDb() {
     const key = uploads.get(token); if (!key) return false;
     uploads.delete(token); files.set(key, { body, type }); return true;
   };
-  return { factory, tables, pins, ALL_AREAS, files, putSigned };
+  return { factory, tables, pins, ALL_AREAS, files, putSigned, mailbox };
 }

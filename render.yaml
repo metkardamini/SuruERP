@@ -25,6 +25,19 @@ services:
         sync: false
       - key: ANTHROPIC_MODEL
         value: claude-sonnet-5-5
+      # PO email (30 Dec). The ERP reads the Gmail label ERP-PO every 3 minutes. GMAIL_APP_PASSWORD is a Google app password,
+      # typed into the Render dashboard only (never into chat or this file). MAILBOT_SECRET is made by Render; Admin then presses
+      # Sale Orders → Received by email → Connect mailbox. Note: on Render's free plan the API sleeps when idle, so mail is only read while it is awake.
+      - key: GMAIL_USER
+        value: suru.s.industries@gmail.com
+      - key: GMAIL_APP_PASSWORD
+        sync: false
+      - key: MAILBOT_SECRET
+        generateValue: true
+      - key: GMAIL_PO_LABEL
+        value: ERP-PO
+      - key: GMAIL_DONE_LABEL
+        value: ERP-Done
 
   # React app (screens). Static site: no server, built on each push to main.
   - type: web

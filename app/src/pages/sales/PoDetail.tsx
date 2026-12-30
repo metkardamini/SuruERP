@@ -47,6 +47,7 @@ export function PoDetail() {
           </div></div>
           <div style={{ display: 'flex', gap: 8 }}>
             {po.file && <button className="btn" onClick={() => void openFile(po.file!)}><i className="ti ti-file-type-pdf" /> Customer's PO</button>}
+            {po.email?.otherFiles.map((f) => <button key={f.path} className="btn" onClick={() => void openFile(f)}><i className="ti ti-ruler" /> {f.name}</button>)}
             {po.isReReceived && <button className="btn" onClick={() => setDiff(true)}><i className="ti ti-git-compare" /> Compare with earlier copy</button>}
             {po.reReceivedFromId && <Link className="btn" to={`/sale-orders/${po.reReceivedFromId}`}>Open earlier copy</Link>}
           </div>
