@@ -98,6 +98,8 @@ try:
         check('PQ3b the queue order survives a reload', queue_ids() == ['ORD-00001', 'ORD-00002'], queue_ids())
         pg.click('#prodq-table tr:has-text("ORD-00002") button:has-text("Start")'); pg.wait_for_selector('[aria-label="Start stage"]')
         check('PQ4 operator is optional for a planner (15 Dec decision)', '(optional)' in pg.inner_text('[aria-label="Start stage"]') and pg.input_value('[aria-label=Operator]') == '')
+        try: pg.wait_for_selector('[aria-label="Start stage"] >> text=1 staff qualified for this stage', timeout=8000)  # the staff list loads after the dialog opens
+        except Exception: pass
         check('PQ4b operator list: production staff assigned to Cutting', '1 staff qualified for this stage' in pg.inner_text('[aria-label="Start stage"]'))
         pg.select_option('[aria-label=Operator]', 'ST-003'); pg.click('[aria-label="Start stage"] button:has-text("Start")'); toast('Cutting started for ORD-00002')
         pg.wait_for_selector('#prodq-table tr:has-text("ORD-00002") >> text=Operator: Demo Staff 3')
