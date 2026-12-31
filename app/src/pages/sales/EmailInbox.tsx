@@ -11,7 +11,7 @@ import { AddPo, type PoRead } from './AddPo';
 export type EmailItem = {
   id: string; status: 'to_check' | 'needs_attention' | 'added' | 'discarded'; docType: string; docLabel: string; receivedAt: string | null; from: string; fromName: string;
   subject: string; bodyText: string; file: FileRef | null; otherFiles: FileRef[]; problem: string | null; poNo: string; customerName: string; lineCount: number;
-  customer: { id: string; name: string; confidence: string; by?: string } | null; newCustomer: boolean; duplicateOf: { id: string; poNo: string } | null; newSender: boolean;
+  customer: { id: string; name: string; confidence: string; by?: string } | null; customerLabel: string; senderCustomer: { id: string; name: string } | null; newCustomer: boolean; duplicateOf: { id: string; poNo: string } | null; newSender: boolean;
   overdue: boolean; poId: string | null; decidedBy: string | null; decidedAt: string | null; discardReason: string | null;
 };
 export type Mailbox = { connected: boolean; serverReady: boolean; label: string; doneLabel: string; startedAt?: string; lastCheckAt?: string | null; lastOkAt?: string | null; lastError?: string | null; connectedBy?: string | null };
@@ -33,7 +33,14 @@ export function EmailInbox() {
   const [discarding, setDiscarding] = useState<EmailItem | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState('');
-  const items = q.data?.items ?? [];
+  const all = q.data?.items ?? [];
+  const [fc, setFc] = useState(''); const [ff, setFf] = useState(''); const [d1, setD1] = useState(''); const [d2, setD2] = useState('');
+  const day = (d: string | null) => (d ? new Date(new Date(d).getTime() + 330 * 60000).toISOString().slice(0, 10) : ''); // India date
+  const has = (hay: string, needle: string) => !needle.trim() || hay.toLowerCase().includes(needle.trim().toLowerCase());
+  const items = all.filter((x) => has(`${x.customerLabel} ${x.customerName} ${x.customer?.name ?? ''}`, fc) && has(`${x.fromName} ${x.from}`, ff)
+    && (!d1 || day(x.receivedAt) >= d1) && (!d2 || day(x.receivedAt) <= d2));
+  const filtered = !!(fc || ff || d1 || d2);
+  const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const n = (s: string) => items.filter((x) => x.status === s).length;
   const shown = items.filter((x) => (view === 'done' ? ['added', 'discarded'].includes(x.status) : x.status === view));
 
@@ -60,11 +67,27 @@ export function EmailInbox() {
         {([['to_check', `To check (${n('to_check')})`], ['needs_attention', `Needs attention (${n('needs_attention')})`], ['done', 'Done']] as [View, string][]).map(([v, label]) => (
           <button key={v} role="tab" aria-selected={view === v} className={'btn sm' + (view === v ? ' dark' : '')} onClick={() => setView(v)}>{label}</button>))}
       </div>
+      <div className="filters" data-testid="email-filters" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10, fontSize: 12 }}>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>Customer<input aria-label="Filter customer" list="email-customers" value={fc} onChange={(e) => setFc(e.target.value)} placeholder="e.g. SPX" style={{ width: 200 }} />
+          <datalist id="email-customers">{uniq(all.map((x) => x.customerLabel)).map((c) => <option key={c} value={c} />)}</datalist></label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>Received from<input aria-label="Received from" type="date" value={d1} onChange={(e) => setD1(e.target.value)} /></label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>Received to<input aria-label="Received to" type="date" value={d2} onChange={(e) => setD2(e.target.value)} /></label>
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>From (sender)<input aria-label="Filter sender" list="email-senders" value={ff} onChange={(e) => setFf(e.target.value)} placeholder="name or email" style={{ width: 200 }} />
+          <datalist id="email-senders">{uniq(all.map((x) => x.from)).map((c) => <option key={c} value={c} />)}</datalist></label>
+        {filtered && <button className="btn sm" onClick={() => { setFc(''); setFf(''); setD1(''); setD2(''); }}>Clear filters</button>}
+        {filtered && <span style={{ color: '#666' }}>Showing {items.length} of {all.length}</span>}
+      </div>
       <div className="panel" style={{ overflowX: 'auto' }}>
         {q.isLoading ? <div className="empty">Loading…</div> : !shown.length ? <div className="empty" style={{ padding: 16 }}>{view === 'to_check' ? 'No emailed POs waiting.' : view === 'needs_attention' ? 'Nothing needs attention.' : 'Nothing handled yet.'}</div> : (
-          <table className="tbl" id="email-inbox"><thead><tr><th style={{ width: 120 }}>Received</th><th>From</th><th>Document</th><th>Customer</th><th style={{ width: 230 }}>{view === 'done' ? 'Result' : 'Action'}</th></tr></thead>
+          <table className="tbl" id="email-inbox"><thead><tr><th>Customer</th><th style={{ width: 120 }}>Received</th><th>From</th><th>Document</th><th style={{ width: 230 }}>{view === 'done' ? 'Result' : 'Action'}</th></tr></thead>
             <tbody>{shown.map((it) => (
               <tr key={it.id} data-email-id={it.id}>
+                <td style={{ fontSize: 12 }}>
+                  {it.docType !== 'purchase_order' ? <div style={{ color: '#666' }}>{it.customerLabel || '—'}</div> : it.customer ? <><div style={{ fontWeight: 600 }}>{it.customer.name}</div>{it.customer.confidence !== 'exact' && <div style={{ fontSize: 11, color: '#854F0B' }}>{it.customer.by === 'email' ? 'Matched by email address — check' : 'Close match — check'}</div>}</>
+                    : <><span className="badge red">New customer</span><div style={{ fontSize: 11, color: '#666', marginTop: 2 }}>{it.customerName}</div></>}
+                  {it.duplicateOf && <div><span className="badge" style={{ background: '#F3E8FB', color: '#6B2FA0' }}>Re-received PO</span></div>}
+                  {it.newSender && it.status === 'to_check' && <div style={{ fontSize: 11, color: '#A32D2D', marginTop: 3 }}><i className="ti ti-alert-triangle" /> First PO from this sender</div>}
+                </td>
                 <td style={{ fontSize: 12 }}>{when(it.receivedAt)}{it.overdue && <div><span className="badge red">Waiting over 1 day</span></div>}</td>
                 <td style={{ fontSize: 12 }}><div style={{ fontWeight: 600 }}>{it.fromName || it.from}</div>{it.fromName && <div style={{ color: '#888', fontSize: 11 }}>{it.from}</div>}
                   <div style={{ color: '#666', fontSize: 11, marginTop: 2 }}>{it.subject || '(no subject)'}</div></td>
@@ -76,12 +99,6 @@ export function EmailInbox() {
                     {it.otherFiles.map((f) => <a key={f.path} href="#" onClick={(e) => { e.preventDefault(); void openFile(f); }} style={{ fontSize: 11 }}><i className="ti ti-ruler" /> {f.name}</a>)}
                   </div>
                   {it.docType === 'none' && it.bodyText && <details style={{ fontSize: 11, marginTop: 3 }}><summary>Email text</summary><div style={{ whiteSpace: 'pre-wrap', color: '#555' }}>{it.bodyText}</div></details>}
-                </td>
-                <td style={{ fontSize: 12 }}>
-                  {it.docType !== 'purchase_order' ? '—' : it.customer ? <><div style={{ fontWeight: 600 }}>{it.customer.name}</div>{it.customer.confidence !== 'exact' && <div style={{ fontSize: 11, color: '#854F0B' }}>{it.customer.by === 'email' ? 'Matched by email address — check' : 'Close match — check'}</div>}</>
-                    : <><span className="badge red">New customer</span><div style={{ fontSize: 11, color: '#666', marginTop: 2 }}>{it.customerName}</div></>}
-                  {it.duplicateOf && <div><span className="badge" style={{ background: '#F3E8FB', color: '#6B2FA0' }}>Re-received PO</span></div>}
-                  {it.newSender && it.status === 'to_check' && <div style={{ fontSize: 11, color: '#A32D2D', marginTop: 3 }}><i className="ti ti-alert-triangle" /> First PO from this sender</div>}
                 </td>
                 <td>
                   {it.status === 'to_check' && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>

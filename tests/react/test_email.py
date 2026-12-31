@@ -41,6 +41,17 @@ try:
         check("E5 new customer and first PO from a new sender are flagged", 'new customer' in new.lower() and 'First PO from this sender' in new, repr(new))
         pg.screenshot(path='/tmp/shot_email_list.png', full_page=True)
 
+        heads = pg.eval_on_selector_all('#email-inbox thead th', 'n=>n.map(x=>x.textContent)')
+        check('E5a columns: Customer, Received, From, Document, Action', heads[:4] == ['Customer', 'Received', 'From', 'Document'], heads)
+        pg.fill('[aria-label="Filter customer"]', 'ksb'); rows = pg.eval_on_selector_all('#email-inbox tbody tr', 'n=>n.map(x=>x.innerText)')
+        check('E5b customer filter (any part of the name, any case)', len(rows) == 1 and 'KSB' in rows[0] and 'Showing' in pg.inner_text('[data-testid=email-filters]'), rows)
+        pg.click('text=Clear filters'); pg.fill('[aria-label="Filter sender"]', 'rao@'); pg.click('role=tab[name=/Needs attention/]')
+        rows = pg.eval_on_selector_all('#email-inbox tbody tr', 'n=>n.map(x=>x.innerText)')
+        check('E5c sender filter; a non-PO shows whose it is from the sender address', len(rows) == 2 and all('Demo Customer 1' in r for r in rows), rows)
+        pg.click('text=Clear filters'); pg.fill('[aria-label="Received from"]', '2099-01-01')
+        check('E5d date filter', pg.is_visible('text=Nothing needs attention.'))
+        pg.fill('[aria-label="Received from"]', ''); pg.fill('[aria-label="Received to"]', '2099-01-01'); pg.wait_for_selector('#email-inbox tbody tr')
+        pg.click('text=Clear filters'); pg.click('role=tab[name=/To check/]')
         pg.click('#email-inbox tr:has-text("KSB") >> text=Check & add'); d = '[aria-label="Check uploaded PO"]'; pg.wait_for_selector(d)
         check('E6 new customer: the form warns about the new sender and offers "Add as new customer"; Add stays blocked without a customer',
               pg.is_visible(f'{d} >> text=first PO from this email address') and pg.is_visible(f'{d} button:has-text("Add as new customer")') and pg.input_value(f'{d} [aria-label=Customer]') == '')

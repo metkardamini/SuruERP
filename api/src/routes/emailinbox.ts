@@ -41,6 +41,9 @@ async function inbox(db: Db) {
     const read = (r.read ?? null) as ReadPo | null;
     const isPo = r.doc_type === 'purchase_order' && !!read;
     const customer = isPo ? matchCustomer(String(read!.customer ?? ''), customers, String(read!.customerGstin ?? '').replace(/\s/g, '').toUpperCase(), r.mail_from) : null;
+    // documents that are not POs: say whose they are from the sender's company address (e.g. anyone @ksb.com)
+    const bySender = isPo ? null : matchCustomer('', customers, '', r.mail_from);
+    const customerLabel = isPo ? (customer?.name || String(read!.customer ?? '').trim()) : (bySender?.name || mailDomain(r.mail_from));
     const poNo = isPo ? String(read!.poNumber ?? '').trim() : '';
     const dup = poNo && customer?.id ? pos.find((p) => p.customerId === customer.id && normCode(p.poNo) === normCode(poNo)) : undefined;
     const open = r.status === 'to_check' || r.status === 'needs_attention';
@@ -48,7 +51,7 @@ async function inbox(db: Db) {
       id: r.id, status: r.status, docType: r.doc_type, docLabel: LABEL[r.doc_type] ?? r.doc_type, receivedAt: r.received_at, from: r.mail_from, fromName: r.from_name ?? '',
       subject: r.subject ?? '', bodyText: r.body_text ?? '', file: (r.file ?? null) as FileRef | null, otherFiles: (r.other_files ?? []) as FileRef[], problem: r.problem ?? null,
       poNo, customerName: isPo ? String(read!.customer ?? '').trim() : '', lineCount: isPo && Array.isArray(read!.items) ? read!.items.length : 0,
-      customer, newCustomer: isPo && !customer, duplicateOf: dup ? { id: dup.id, poNo: dup.poNo } : null,
+      customer, customerLabel, senderCustomer: bySender ? { id: bySender.id, name: bySender.name } : null, newCustomer: isPo && !customer, duplicateOf: dup ? { id: dup.id, poNo: dup.poNo } : null,
       // first PO from this address, and the address is not a customer's company domain: confirm before accepting
       newSender: !knownSenders.has(r.mail_from) && !knownDomains.has(mailDomain(r.mail_from)),
       overdue: open && overdue(r.received_at), poId: r.po_id ?? null, decidedBy: r.decided_by ?? null, decidedAt: r.decided_at ?? null, discardReason: r.discard_reason ?? null,
