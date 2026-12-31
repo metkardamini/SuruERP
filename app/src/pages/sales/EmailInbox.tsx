@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { api, openFile, type FileRef } from '../../lib/api';
@@ -21,6 +21,7 @@ export const useEmailInbox = (on = true) => useQuery({ queryKey: ['email-inbox']
 
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const ago = (d: string | null | undefined) => { if (!d) return 'never'; const m = Math.round((Date.now() - new Date(d).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
+const ACT: Record<EmailItem['status'], string> = { to_check: 'Ready to review', needs_attention: 'Reader not sure', added: 'Added as PO', discarded: 'Discarded' };
 const READABLE = /\.(pdf|png|jpe?g|webp)$/i;
 type View = 'to_check' | 'done';
 type Check = { file: FileRef | null; read: PoRead | null; problem: { message: string } | null; intakeId: string; newSender: boolean };
@@ -35,24 +36,34 @@ export function EmailInbox() {
   const [busy, setBusy] = useState<string | null>(null);
   const [err, setErr] = useState('');
   const all = q.data?.items ?? [];
-  // Excel-style filters (31 Dec): each lists only what is in the rows, and follows the other filters.
-  const [fCust, setFCust] = useState<string[] | null>(null); const [fFrom, setFFrom] = useState<string[] | null>(null); const [fDay, setFDay] = useState<string[] | null>(null);
+  // Excel-style filters (31 Dec): every column has a ▾ list of only the values in its rows; each list follows the other filters.
+  type Col = 'cust' | 'day' | 'from' | 'doc' | 'act';
+  const [sel, setSel] = useState<Partial<Record<Col, string[] | null>>>({});
   const [d1, setD1] = useState(''); const [d2, setD2] = useState('');
   const day = (d: string | null) => (d ? new Date(new Date(d).getTime() + 330 * 60000).toISOString().slice(0, 10) : ''); // India date
   const dayLabel = (d: string) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }) : '(no date)');
   const isOpen = (x: EmailItem) => x.status === 'to_check' || x.status === 'needs_attention';
   const inTab = all.filter((x) => (view === 'done' ? !isOpen(x) : isOpen(x)));
-  const custOf = (x: EmailItem) => x.customerLabel || '(not known)';
-  const pass = (x: EmailItem, skip: 'c' | 'f' | 'd' | '') => (skip === 'c' || !fCust || fCust.includes(custOf(x))) && (skip === 'f' || !fFrom || fFrom.includes(x.from))
-    && (skip === 'd' || ((!fDay || fDay.includes(day(x.receivedAt))) && (!d1 || day(x.receivedAt) >= d1) && (!d2 || day(x.receivedAt) <= d2)));
-  const opts = (skip: 'c' | 'f' | 'd', key: (x: EmailItem) => string, label: (x: EmailItem) => string, newestFirst = false) => {
-    const m = new Map<string, { value: string; label: string; count: number }>();
-    for (const x of inTab.filter((y) => pass(y, skip))) { const k = key(x); const o = m.get(k) ?? { value: k, label: label(x), count: 0 }; o.count++; m.set(k, o); }
-    return [...m.values()].sort((p, q2) => (newestFirst ? q2.value.localeCompare(p.value) : p.label.localeCompare(q2.label)));
+  const COLS: Record<Col, { key: (x: EmailItem) => string; label: (x: EmailItem) => string; newestFirst?: boolean }> = {
+    cust: { key: (x) => x.customerLabel || '(not known)', label: (x) => x.customerLabel || '(not known)' },
+    day: { key: (x) => day(x.receivedAt), label: (x) => dayLabel(day(x.receivedAt)), newestFirst: true },
+    from: { key: (x) => x.from, label: (x) => (x.fromName ? `${x.fromName} <${x.from}>` : x.from) },
+    doc: { key: (x) => (x.docType === 'purchase_order' ? `PO ${x.poNo || '(no number read)'}` : x.file?.name ?? x.docLabel), label: (x) => (x.docType === 'purchase_order' ? `PO ${x.poNo || '(no number read)'}` : x.file?.name ?? x.docLabel) },
+    act: { key: (x) => ACT[x.status], label: (x) => ACT[x.status] },
   };
-  const filtered = !!(fCust || fFrom || fDay || d1 || d2);
-  const clear = () => { setFCust(null); setFFrom(null); setFDay(null); setD1(''); setD2(''); };
-  const items = all.filter((x) => pass(x, ''));
+  const pass = (x: EmailItem, skip?: Col) => (Object.keys(COLS) as Col[]).every((c) => c === skip || (c === 'day'
+    ? (!sel.day || sel.day.includes(day(x.receivedAt))) && (!d1 || day(x.receivedAt) >= d1) && (!d2 || day(x.receivedAt) <= d2)
+    : !sel[c] || sel[c]!.includes(COLS[c].key(x))));
+  const opts = (c: Col) => {
+    const m = new Map<string, { value: string; label: string; count: number }>();
+    for (const x of inTab.filter((y) => pass(y, c))) { const k = COLS[c].key(x); const o = m.get(k) ?? { value: k, label: COLS[c].label(x), count: 0 }; o.count++; m.set(k, o); }
+    return [...m.values()].sort((p, q2) => (COLS[c].newestFirst ? q2.value.localeCompare(p.value) : p.label.localeCompare(q2.label)));
+  };
+  const filtered = Object.values(sel).some((v) => v) || !!(d1 || d2);
+  const clear = () => { setSel({}); setD1(''); setD2(''); };
+  const fd = (c: Col, label: string, extra?: ReactNode, active?: boolean) =>
+    <FilterDropdown compact label={label} options={opts(c)} selected={sel[c] ?? null} onChange={(v) => setSel((cur) => ({ ...cur, [c]: v }))} extra={extra} active={active} extraFirst={c === 'day'} />;
+  const items = all.filter((x) => pass(x));
   const n = (s: string) => items.filter((x) => x.status === s).length;
   const shown = items.filter((x) => (view === 'done' ? !isOpen(x) : isOpen(x)));
 
@@ -79,19 +90,21 @@ export function EmailInbox() {
         {([['to_check', `To check (${n('to_check') + n('needs_attention')})`], ['done', 'Done']] as [View, string][]).map(([v, label]) => (
           <button key={v} role="tab" aria-selected={view === v} className={'btn sm' + (view === v ? ' dark' : '')} onClick={() => setView(v)}>{label}</button>))}
       </div>
-      <div className="filters" data-testid="email-filters" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10, fontSize: 12 }}>
-        <FilterDropdown label="Customer" options={opts('c', custOf, custOf)} selected={fCust} onChange={setFCust} />
-        <FilterDropdown label="Received" options={opts('d', (x) => day(x.receivedAt), (x) => dayLabel(day(x.receivedAt)), true)} selected={fDay} onChange={setFDay} active={!!(d1 || d2)}
-          extra={<div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ fontWeight: 600 }}>Custom range</span>
-            <input aria-label="Received from" type="date" value={d1} onChange={(e) => setD1(e.target.value)} /> to <input aria-label="Received to" type="date" value={d2} onChange={(e) => setD2(e.target.value)} /></div>} />
-        <FilterDropdown label="From" options={opts('f', (x) => x.from, (x) => (x.fromName ? `${x.fromName} <${x.from}>` : x.from))} selected={fFrom} onChange={setFFrom} />
-        {filtered && <button className="btn sm" onClick={clear}>Clear filters</button>}
-        {filtered && <span style={{ color: '#666' }}>Showing {shown.length} of {inTab.length}</span>}
-      </div>
+      {filtered && <div data-testid="email-filters" style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8, fontSize: 12 }}>
+        <span style={{ color: '#666' }}><i className="ti ti-filter" /> Showing {shown.length} of {inTab.length}</span><button className="btn sm" onClick={clear}>Clear filters</button></div>}
       <div className="panel" style={{ overflowX: 'auto' }}>
-        {q.isLoading ? <div className="empty">Loading…</div> : !shown.length ? <div className="empty" style={{ padding: 16 }}>{view === 'to_check' ? 'No emailed POs waiting.' : 'Nothing handled yet.'}</div> : (
-          <table className="tbl" id="email-inbox"><thead><tr><th>Customer</th><th style={{ width: 120 }}>Received</th><th>From</th><th>Document</th><th style={{ width: 230 }}>{view === 'done' ? 'Result' : 'Action'}</th></tr></thead>
-            <tbody>{shown.map((it) => (
+        {q.isLoading ? <div className="empty">Loading…</div> : !inTab.length ? <div className="empty" style={{ padding: 16 }}>{view === 'to_check' ? 'No emailed POs waiting.' : 'Nothing handled yet.'}</div> : (
+          <table className="tbl" id="email-inbox"><thead><tr>
+            <th>Customer{fd('cust', 'Customer')}</th>
+            <th style={{ width: 130 }}>Received{fd('day', 'Received', <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}><span style={{ fontWeight: 600, width: '100%' }}>Custom range</span>
+                <label style={{ display: 'flex', flexDirection: 'column' }}>From<input aria-label="Received from" type="date" value={d1} onChange={(e) => setD1(e.target.value)} /></label>
+                <label style={{ display: 'flex', flexDirection: 'column' }}>To<input aria-label="Received to" type="date" value={d2} onChange={(e) => setD2(e.target.value)} /></label>
+                {(d1 || d2) && <button type="button" className="btn sm" onClick={() => { setD1(''); setD2(''); }}>Clear range</button>}
+                <span style={{ fontWeight: 600, width: '100%', marginTop: 4 }}>Or pick dates</span></div>, !!(d1 || d2))}</th>
+            <th>From{fd('from', 'From')}</th>
+            <th>Document{fd('doc', 'Document')}</th><th style={{ width: 230 }}>{view === 'done' ? 'Result' : 'Action'}{fd('act', view === 'done' ? 'Result' : 'Action')}</th></tr></thead>
+            <tbody>{!shown.length && <tr><td colSpan={5} className="empty" style={{ padding: 16 }}>No POs match the filters. <a href="#" onClick={(e) => { e.preventDefault(); clear(); }}>Clear filters</a></td></tr>}
+              {shown.map((it) => (
               <tr key={it.id} data-email-id={it.id}>
                 <td style={{ fontSize: 12 }}>
                   {it.docType !== 'purchase_order' ? <div style={{ color: '#666' }}>{it.customerLabel || '—'}</div> : it.customer ? <><div style={{ fontWeight: 600 }}>{it.customer.name}</div>{it.customer.confidence !== 'exact' && <div style={{ fontSize: 11, color: '#854F0B' }}>{it.customer.by === 'email' ? 'Matched by email address — check' : 'Close match — check'}</div>}</>
