@@ -65,15 +65,14 @@ describe('connecting the mailbox', () => {
 
 describe('the mailbox check', () => {
   beforeEach(async () => { await connect(); });
-  it('EM2 one email: the PO waits "to check" with the drawing kept; the challan needs attention; logos ignored; mail moved to ERP-Done', async () => {
+  it('EM2 one email: the PO waits "to check" with the drawing kept; the challan is not listed (POs only, 31 Dec); logos ignored; mail moved to ERP-Done', async () => {
     const { src, done } = box([await mail({ id: '<m1@x>', attachments: [pdf('PO 4500777.pdf'), pdf('Challan 55.pdf'),
       { filename: 'part-A.dwg', content: 'dwg', contentType: 'application/acad' }, { filename: 'logo.png', content: Buffer.alloc(900), contentType: 'image/png', cid: 'logo@x', contentDisposition: 'inline' }] })]);
     const r = await checkMailbox(src, settings);
-    expect(r).toMatchObject({ ok: true, recorded: 2 }); expect(done).toEqual([1]);
-    const [p, c] = fake.tables.email_intake;
+    expect(r).toMatchObject({ ok: true, recorded: 1 }); expect(done).toEqual([1]);
+    const [p, c] = fake.tables.email_intake; expect(c).toBeUndefined();
     expect(p).toMatchObject({ status: 'to_check', doc_type: 'purchase_order', mail_from: 'rao@democustomer.co.in' });
     expect(p.other_files.map((f: { name: string }) => f.name)).toEqual(['part-A.dwg']);
-    expect(c).toMatchObject({ status: 'needs_attention', doc_type: 'delivery_challan' }); expect(c.problem).toMatch(/delivery challan/);
     expect(readCount).toBe(2); // the logo was not read
     expect(fake.mailbox.lastOkAt).toBeTruthy();
   });
@@ -82,8 +81,8 @@ describe('the mailbox check', () => {
     await checkMailbox(box([m]).src, settings); await checkMailbox(box([m]).src, settings);
     expect(fake.tables.email_intake).toHaveLength(1);
   });
-  it('EM4 no attachment, a spreadsheet, a failed reading, an unsure reading, drawings alone: each needs attention with a plain reason', async () => {
-    const { src } = box([
+  it('EM4 POs only (31 Dec): no attachment, a spreadsheet, drawings alone are not listed; an unsure PO and a PDF that failed to read are, with a reason', async () => {
+    const { src, done } = box([
       await mail({ id: '<n1@x>', text: 'Please send quote' }),
       await mail({ id: '<n2@x>', attachments: [{ filename: 'schedule.xlsx', content: 'x', contentType: 'application/vnd.ms-excel' }] }),
       await mail({ id: '<n3@x>', attachments: [pdf('broken scan.pdf')] }),
@@ -92,10 +91,9 @@ describe('the mailbox check', () => {
     ]);
     await checkMailbox(src, settings);
     const t = fake.tables.email_intake.map((r) => [r.doc_type, r.status, r.problem]);
-    expect(t.map((x) => x[0])).toEqual(['none', 'other', 'unreadable', 'purchase_order', 'drawing']);
+    expect(t.map((x) => x[0])).toEqual(['unreadable', 'purchase_order']);
     expect(t.every((x) => x[1] === 'needs_attention' && x[2])).toBe(true);
-    expect(fake.tables.email_intake[0].body_text).toBe('Please send quote');
-    expect(fake.tables.email_intake[4].other_files).toHaveLength(1);
+    expect(done).toHaveLength(5); // every email leaves the label, listed or not
   });
   it('EM5 mail from before the mailbox was connected is left alone', async () => {
     const { src, done } = box([await mail({ id: '<old@x>', date: new Date(Date.now() - 86_400_000), attachments: [pdf('PO.pdf')] })]);
@@ -122,7 +120,7 @@ describe('people handling what arrived', () => {
     await checkMailbox(box([
       await mail({ id: '<k1@x>', attachments: [pdf('PO 4500777.pdf'), { filename: 'part.dwg', content: 'dwg', contentType: 'application/acad' }] }),
       await mail({ id: '<k2@x>', from: 'unknown@gmail.com', attachments: [pdf('newcust.pdf')] }),
-      await mail({ id: '<k3@x>', attachments: [pdf('Challan 9.pdf')] }),
+      await mail({ id: '<k3@x>', attachments: [pdf('broken scan.pdf')] }),
     ]).src, settings);
   });
   it("EM8 the list matches the customer by the sender's company address and flags new customers and new senders", async () => {
@@ -130,7 +128,10 @@ describe('people handling what arrived', () => {
     const [c, n, p] = l.body.items; // newest first
     expect(p).toMatchObject({ docType: 'purchase_order', status: 'to_check', poNo: '4500777', customer: { id: 'CUS-001' }, newCustomer: false, newSender: false, lineCount: 1 });
     expect(n).toMatchObject({ newCustomer: true, newSender: true, customerName: 'Brand New Pumps' });
-    expect(c).toMatchObject({ docType: 'delivery_challan', docLabel: 'a delivery challan', status: 'needs_attention' });
+    expect(c).toMatchObject({ docType: 'unreadable', status: 'needs_attention' });
+    // documents recorded before 31 Dec that are not POs are no longer listed
+    fake.tables.email_intake.push({ ...fake.tables.email_intake[2], id: 'EML-OLD', message_id: '<old@x>', doc_type: 'delivery_challan' });
+    expect((await request(app).get('/api/email-inbox').set(admin)).body.items).toHaveLength(3);
   });
   it('EM9 checking opens the filled PO form; adding links the email, keeps the drawing, and cannot happen twice', async () => {
     const id = fake.tables.email_intake[0].id;
@@ -148,8 +149,8 @@ describe('people handling what arrived', () => {
   it('EM10 discarding needs a reason and happens once', async () => {
     const id = fake.tables.email_intake[2].id;
     expect((await request(app).post(`/api/email-inbox/${id}/discard`).set(admin).send({ reason: ' ' })).status).toBe(400);
-    expect((await request(app).post(`/api/email-inbox/${id}/discard`).set(admin).send({ reason: 'Our own challan copy' })).status).toBe(204);
-    expect(fake.tables.email_intake[2]).toMatchObject({ status: 'discarded', discard_reason: 'Our own challan copy' });
+    expect((await request(app).post(`/api/email-inbox/${id}/discard`).set(admin).send({ reason: 'Not a PO' })).status).toBe(204);
+    expect(fake.tables.email_intake[2]).toMatchObject({ status: 'discarded', discard_reason: 'Not a PO' });
     expect((await request(app).post(`/api/email-inbox/${id}/discard`).set(admin).send({ reason: 'x' })).status).toBe(409);
   });
   it('EM11 "Read as a PO" reads a document again when a person says it is a PO', async () => {

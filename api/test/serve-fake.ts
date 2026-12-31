@@ -22,6 +22,7 @@ if (process.env.FAKE_RERECEIVED) {
 }
 // Stand-in for Claude reading a PO (no API key in tests): a file named *unreadable* fails like a bad scan.
 setPoReader(async ({ name }) => {
+  if (/maybe/i.test(name)) return { documentType: 'purchase_order', documentTypeConfidence: 'low', customer: 'Demo Customer 1', poNumber: '4500901', poDate: '', dueDate: '', plantNo: '', contact: { name: '', phone: '', email: '' }, items: [] };
   if (/challan/i.test(name)) return { documentType: 'delivery_challan', customer: '', poNumber: '', poDate: '', dueDate: '', plantNo: '', contact: { name: '', phone: '', email: '' }, items: [] };
   if (/unreadable/i.test(name)) throw new ApiError(502, 'ai_failed', 'The PO could not be read automatically. Fill in the details by hand — the file is still attached.');
   if (/newcustomer/i.test(name)) return { customer: 'KSB Limited', customerGstin: '27AAACK9999B1Z3', customerAddress: 'Mumbai-Pune Road, Pimpri, Pune 411018', poNumber: '4508095751', poDate: '15.12.2026', dueDate: '20.01.2027', plantNo: 'P14',
@@ -43,6 +44,7 @@ if (process.env.FAKE_EMAIL) {
     { id: '<e2@ksb.example>', from: 'Mr Joshi <joshi@ksb.example>', subject: 'Purchase Order 4508095751', files: [['newcustomer-PO.pdf', 'application/pdf']] },
     { id: '<e3@demo.in>', from: 'Ms Rao <rao@demo.in>', subject: 'Material sent', files: [['Challan-55.pdf', 'application/pdf']] },
     { id: '<e4@demo.in>', from: 'Ms Rao <rao@demo.in>', subject: 'PO follows', files: [] },
+    { id: '<e5@demo.in>', from: 'Ms Rao <rao@demo.in>', subject: 'Order 4500901', files: [['maybe-order.pdf', 'application/pdf']] },
   ].map((m, i) => new MailComposer({ from: m.from, to: 'suru.s.industries@gmail.com', subject: m.subject, messageId: m.id, date: new Date(at + i * 1000), text: 'Please see attached. PO will follow.',
     attachments: m.files.map(([filename, contentType]) => ({ filename, contentType, content: Buffer.from('%PDF-1.4 ' + filename) })) }).compile().build()));
   const label = new Map(mails.map((m, i) => [i + 1, m]));

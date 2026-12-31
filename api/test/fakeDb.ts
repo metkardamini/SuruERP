@@ -880,7 +880,7 @@ export function makeFakeDb() {
         if (table === 'email_intake' && q.op === 'select' && !(can(me, 'poinbox') || me.mailbot)) return { data: [], error: null };
         if (me.mailbot && table !== 'email_intake') return { data: q.op === 'select' ? [] : null, error: q.op === 'select' ? null : { message: 'permission denied', code: '42501' } };
         const t = views[table] ? views[table]() : tables[table];
-        const match = (r: Row) => q.filters.every(([c, v]: [string, unknown]) => r[c] === v);
+        const match = (r: Row) => q.filters.every(([c, v]: [string, unknown]) => (v instanceof Set ? v.has(r[c]) : r[c] === v));
         const shape = (r: Row) => {
           const o = table === 'staff' ? pub(r) : structuredClone(r);
           if (table === 'suppliers' && String(q.columns ?? '').includes('supplier_bank_details')) o.supplier_bank_details = !['admin', 'purchase'].includes(me.role) ? null : (tables.supplier_bank_details.find((b) => b.supplier_id === r.id) ?? null);
@@ -931,6 +931,7 @@ export function makeFakeDb() {
         select: (cols?: string) => { q.columns = cols; return api; },
         order: (c: string) => { q.order = c; return api; },
         eq: (c: string, v: unknown) => { q.filters.push([c, v]); return api; },
+        in: (c: string, vs: unknown[]) => { q.filters.push([c, new Set(vs)]); return api; },
         insert: (p: Row) => { q.op = 'insert'; q.payload = p; return api; },
         update: (p: Row) => { q.op = 'update'; q.payload = p; return api; },
         upsert: (p: Row) => { q.op = 'upsert'; q.payload = p; return api; },

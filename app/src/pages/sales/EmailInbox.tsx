@@ -21,7 +21,7 @@ export const useEmailInbox = (on = true) => useQuery({ queryKey: ['email-inbox']
 const when = (d: string | null | undefined) => (d ? new Date(d).toLocaleString('en-GB', { day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—');
 const ago = (d: string | null | undefined) => { if (!d) return 'never'; const m = Math.round((Date.now() - new Date(d).getTime()) / 60000); return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : `${Math.round(m / 60)} h ago`; };
 const READABLE = /\.(pdf|png|jpe?g|webp)$/i;
-type View = 'to_check' | 'needs_attention' | 'done';
+type View = 'to_check' | 'done';
 type Check = { file: FileRef | null; read: PoRead | null; problem: { message: string } | null; intakeId: string; newSender: boolean };
 
 export function EmailInbox() {
@@ -42,9 +42,10 @@ export function EmailInbox() {
   const filtered = !!(fc || ff || d1 || d2);
   const uniq = (xs: string[]) => [...new Set(xs.filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const n = (s: string) => items.filter((x) => x.status === s).length;
-  const shown = items.filter((x) => (view === 'done' ? ['added', 'discarded'].includes(x.status) : x.status === view));
+  const open = (x: EmailItem) => x.status === 'to_check' || x.status === 'needs_attention';
+  const shown = items.filter((x) => (view === 'done' ? !open(x) : open(x)));
 
-  const open = async (it: EmailItem, reread: boolean) => {
+  const openIt = async (it: EmailItem, reread: boolean) => {
     setErr(''); setBusy(it.id);
     try {
       const r = await api<Omit<Check, 'newSender'>>(`/email-inbox/${it.id}/${reread ? 'read' : 'check'}`, reread ? { method: 'POST' } : undefined);
@@ -64,7 +65,7 @@ export function EmailInbox() {
       <MailboxStrip mb={mb} isAdmin={can('adminhub')} onConnect={() => connect.mutate()} connecting={connect.isPending} onCheck={() => checkNow.mutate()} checking={checkNow.isPending} />
       {(err || q.error) && <div className="serr show" role="alert">{err || (q.error as Error).message}</div>}
       <div style={{ display: 'flex', gap: 6, margin: '10px 0' }} role="tablist">
-        {([['to_check', `To check (${n('to_check')})`], ['needs_attention', `Needs attention (${n('needs_attention')})`], ['done', 'Done']] as [View, string][]).map(([v, label]) => (
+        {([['to_check', `To check (${n('to_check') + n('needs_attention')})`], ['done', 'Done']] as [View, string][]).map(([v, label]) => (
           <button key={v} role="tab" aria-selected={view === v} className={'btn sm' + (view === v ? ' dark' : '')} onClick={() => setView(v)}>{label}</button>))}
       </div>
       <div className="filters" data-testid="email-filters" style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end', marginBottom: 10, fontSize: 12 }}>
@@ -78,7 +79,7 @@ export function EmailInbox() {
         {filtered && <span style={{ color: '#666' }}>Showing {items.length} of {all.length}</span>}
       </div>
       <div className="panel" style={{ overflowX: 'auto' }}>
-        {q.isLoading ? <div className="empty">Loading…</div> : !shown.length ? <div className="empty" style={{ padding: 16 }}>{view === 'to_check' ? 'No emailed POs waiting.' : view === 'needs_attention' ? 'Nothing needs attention.' : 'Nothing handled yet.'}</div> : (
+        {q.isLoading ? <div className="empty">Loading…</div> : !shown.length ? <div className="empty" style={{ padding: 16 }}>{view === 'to_check' ? 'No emailed POs waiting.' : 'Nothing handled yet.'}</div> : (
           <table className="tbl" id="email-inbox"><thead><tr><th>Customer</th><th style={{ width: 120 }}>Received</th><th>From</th><th>Document</th><th style={{ width: 230 }}>{view === 'done' ? 'Result' : 'Action'}</th></tr></thead>
             <tbody>{shown.map((it) => (
               <tr key={it.id} data-email-id={it.id}>
@@ -92,8 +93,8 @@ export function EmailInbox() {
                 <td style={{ fontSize: 12 }}><div style={{ fontWeight: 600 }}>{it.fromName || it.from}</div>{it.fromName && <div style={{ color: '#888', fontSize: 11 }}>{it.from}</div>}
                   <div style={{ color: '#666', fontSize: 11, marginTop: 2 }}>{it.subject || '(no subject)'}</div></td>
                 <td style={{ fontSize: 12 }}>
-                  {it.docType === 'purchase_order' && it.status !== 'needs_attention' ? <div><strong>PO {it.poNo || '(no number read)'}</strong> · {it.lineCount} line{it.lineCount === 1 ? '' : 's'}</div> : <div><span className="badge amber">{it.docLabel}</span></div>}
-                  {it.problem && it.status === 'needs_attention' && <div style={{ color: '#854F0B', fontSize: 11, marginTop: 3 }}>{it.problem}</div>}
+                  {it.docType === 'purchase_order' ? <div><strong>PO {it.poNo || '(no number read)'}</strong> · {it.lineCount} line{it.lineCount === 1 ? '' : 's'}</div> : <div><span className="badge amber">{it.docLabel}</span></div>}
+                  {it.problem && it.status === 'needs_attention' && <div style={{ color: '#854F0B', fontSize: 11, marginTop: 3 }}><i className="ti ti-alert-triangle" /> {it.problem}</div>}
                   <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 3 }}>
                     {it.file && <a href="#" onClick={(e) => { e.preventDefault(); void openFile(it.file!); }} style={{ fontSize: 11 }}><i className="ti ti-file" /> {it.file.name}</a>}
                     {it.otherFiles.map((f) => <a key={f.path} href="#" onClick={(e) => { e.preventDefault(); void openFile(f); }} style={{ fontSize: 11 }}><i className="ti ti-ruler" /> {f.name}</a>)}
@@ -102,11 +103,12 @@ export function EmailInbox() {
                 </td>
                 <td>
                   {it.status === 'to_check' && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    <button className="btn sm primary" disabled={busy === it.id} onClick={() => void open(it, false)}>{busy === it.id ? 'Opening…' : 'Check & add'}</button>
+                    <button className="btn sm primary" disabled={busy === it.id} onClick={() => void openIt(it, false)}>{busy === it.id ? 'Opening…' : 'Check & add'}</button>
                     <button className="btn sm" onClick={() => setDiscarding(it)}>Discard</button></div>}
                   {it.status === 'needs_attention' && <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                    {it.file && READABLE.test(it.file.name) && <button className="btn sm" disabled={busy === it.id} onClick={() => void open(it, true)}>{busy === it.id ? 'Reading…' : 'Read as a PO'}</button>}
-                    <button className="btn sm" onClick={() => setDiscarding(it)}>Not needed</button></div>}
+                    {it.docType === 'purchase_order' && <button className="btn sm primary" disabled={busy === it.id} onClick={() => void openIt(it, false)}>{busy === it.id ? 'Opening…' : 'Check & add'}</button>}
+                    {it.docType !== 'purchase_order' && it.file && READABLE.test(it.file.name) && <button className="btn sm" disabled={busy === it.id} onClick={() => void openIt(it, true)}>{busy === it.id ? 'Reading…' : 'Read as a PO'}</button>}
+                    <button className="btn sm" onClick={() => setDiscarding(it)}>Discard</button></div>}
                   {it.status === 'added' && <div style={{ fontSize: 12 }}>Added as {it.poId ? <Link to={`/sale-orders/${it.poId}`}>PO {it.poNo || it.poId}</Link> : 'a PO'}<div style={{ fontSize: 11, color: '#888' }}>{it.decidedBy} · {when(it.decidedAt)}</div></div>}
                   {it.status === 'discarded' && <div style={{ fontSize: 12 }}>Discarded: {it.discardReason}<div style={{ fontSize: 11, color: '#888' }}>{it.decidedBy} · {when(it.decidedAt)}</div></div>}
                 </td>
@@ -143,7 +145,7 @@ function Discard({ item, onClose }: { item: EmailItem; onClose: () => void }) {
   return (
     <div className="modal-bg open" role="dialog" aria-label="Discard emailed document">
       <form className="modal" onSubmit={(e) => { e.preventDefault(); setErr(''); if (!text.trim()) { setErr('Enter the reason.'); return; } go.mutate(); }}>
-        <div className="mh"><span className="mt">{item.status === 'to_check' ? 'Discard' : 'Not needed'} — {item.file?.name ?? item.subject}</span><button type="button" className="xb" onClick={onClose}>✕</button></div>
+        <div className="mh"><span className="mt">Discard — {item.file?.name ?? item.subject}</span><button type="button" className="xb" onClick={onClose}>✕</button></div>
         {err && <div className="serr show" role="alert">{err}</div>}
         <div className={'fg' + (err ? ' bad' : '')}><label>Reason <span className="req">*</span></label>
           <textarea aria-label="Reason" rows={3} value={text} onChange={(e) => setText(e.target.value)} placeholder="e.g. Not a PO; duplicate of an earlier email; spam" /></div>

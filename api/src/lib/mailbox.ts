@@ -4,7 +4,7 @@ import { simpleParser, type Attachment } from 'mailparser';
 import { dbFor, type Db } from './supabase.js';
 import { logError } from './log.js';
 import { BUCKET, MAX_BYTES, type FileRef } from '../routes/files.js';
-import { DOC_LABEL, readDocument, type DocType } from '../routes/poread.js';
+import { readDocument, type DocType } from '../routes/poread.js';
 
 // Customer POs by email (30 Dec 2026). Every few minutes the API opens ONE Gmail label (ERP-PO by default), reads what
 // is new, records it for a person to check, and moves the mail to the ERP-Done label. Nothing is deleted, and nothing
@@ -86,29 +86,27 @@ export async function rowsFor(db: Db, mail: { attachments: Attachment[]; date: D
   const docs = mail.attachments.filter((a) => !isDecoration(a));
   const toRead = docs.filter((a) => READABLE[ext(a.filename ?? '')] && a.size <= MAX_BYTES);
   if (toRead.length > readsLeft()) return null;
-  const rows: Row[] = []; const drawings: FileRef[] = [];
-  for (const a of docs) {
+  // Only purchase orders are kept (31 Dec 2026): drawings, challans, quotes, replies and mails with nothing attached
+  // are not listed. A drawing that came with a PO stays with that PO; a PDF that could not be read is kept, as it may be a PO.
+  const rows: Row[] = []; const cad = docs.filter((a) => DRAWING.has(ext(a.filename ?? '')) && a.size <= MAX_BYTES);
+  for (const a of toRead) {
     const name = a.filename ?? 'attachment'; const e = ext(name);
-    if (a.size > MAX_BYTES) { rows.push({ docType: 'unreadable', status: 'needs_attention', file: null, otherFiles: [], read: null, problem: `${name} is larger than 20 MB, so it was not kept. Open the email in Gmail.` }); continue; }
-    if (DRAWING.has(e)) { drawings.push(await keep(db, a, day)); continue; }
-    const file = await keep(db, a, day);
-    if (!READABLE[e]) { rows.push({ docType: 'other', status: 'needs_attention', file, otherFiles: [], read: null, problem: `.${e || '?'} files cannot be read automatically. Open it and decide.` }); continue; }
     reads.push(Date.now());
     try {
       const r = await readDocument({ data: a.content, mediaType: READABLE[e], name });
-      const type: DocType = r.documentType ?? 'purchase_order';
-      const isPo = type === 'purchase_order';
-      const sure = isPo && r.documentTypeConfidence !== 'low' && Array.isArray(r.items) && r.items.length > 0;
-      rows.push({ docType: type, status: sure ? 'to_check' : 'needs_attention', file, otherFiles: [], read: r,
-        problem: sure ? null : isPo ? 'Possibly a purchase order, but the reader was not sure. Check it.' : `Looks like ${DOC_LABEL[type]}, not a purchase order.` });
+      if ((r.documentType ?? 'purchase_order') !== 'purchase_order') continue;
+      const sure = r.documentTypeConfidence !== 'low' && Array.isArray(r.items) && r.items.length > 0;
+      rows.push({ docType: 'purchase_order', status: sure ? 'to_check' : 'needs_attention', file: await keep(db, a, day), otherFiles: [], read: r,
+        problem: sure ? null : 'Possibly a purchase order, but the reader was not sure. Check it.' });
     } catch (err) {
-      rows.push({ docType: 'unreadable', status: 'needs_attention', file, otherFiles: [], read: null, problem: `Could not be read automatically (${(err as Error).message}). Open it, and read it again or add the PO by hand.` });
+      if (e !== 'pdf') continue;
+      rows.push({ docType: 'unreadable', status: 'needs_attention', file: await keep(db, a, day), otherFiles: [], read: null, problem: `Could not be read automatically (${(err as Error).message}). Open it, and read it again or add the PO by hand.` });
     }
   }
-  const pos = rows.filter((r) => r.docType === 'purchase_order');
-  if (pos.length) pos.forEach((r) => { r.otherFiles = drawings; });
-  else if (drawings.length) rows.push({ docType: 'drawing', status: 'needs_attention', file: drawings[0], otherFiles: drawings.slice(1), read: null, problem: 'Drawing(s) with no purchase order in the same email.' });
-  if (!rows.length) rows.push({ docType: 'none', status: 'needs_attention', file: null, otherFiles: [], read: null, problem: 'No document attached. Read the email text.' });
+  if (rows.some((r) => r.docType === 'purchase_order') && cad.length) {
+    const drawings: FileRef[] = []; for (const a of cad) drawings.push(await keep(db, a, day));
+    rows.filter((r) => r.docType === 'purchase_order').forEach((r) => { r.otherFiles = drawings; });
+  }
   return rows;
 }
 

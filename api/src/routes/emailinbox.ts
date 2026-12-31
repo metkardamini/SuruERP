@@ -29,7 +29,7 @@ export function overdue(receivedAt: string | null, now = new Date()) {
 
 async function inbox(db: Db) {
   const [rows, cus, pos, st] = await Promise.all([
-    db.from('email_intake').select('*').order('received_at'), db.from('customers').select('id,name,active,gst,email'), loadPos(db), db.rpc('mailbox_status'),
+    db.from('email_intake').select('*').in('doc_type', ['purchase_order', 'unreadable']).order('received_at'), db.from('customers').select('id,name,active,gst,email'), loadPos(db), db.rpc('mailbox_status'),
   ]);
   if (rows.error) throw fromDb(rows.error, 'email');
   if (cus.error) throw fromDb(cus.error, 'customer');

@@ -187,6 +187,6 @@ export function Home() {
   return <div className="home">
     {waiting.length > 0 && <Link to="/sale-orders?tab=email" data-testid="email-reminder" style={{ display: 'block', textDecoration: 'none', borderRadius: 8, padding: '10px 14px', marginBottom: 12, fontSize: 13,
       background: lateMail ? '#FCEBEB' : 'var(--accent-soft)', color: lateMail ? '#791F1F' : 'var(--accent-ink)' }}>
-      <i className="ti ti-mail" /> <strong>{waiting.length} document{waiting.length === 1 ? '' : 's'} received by email</strong> waiting to be checked{lateMail ? ` — ${lateMail} waiting more than 1 working day` : ''}. Open →</Link>}
+      <i className="ti ti-mail" /> <strong>{waiting.length} PO{waiting.length === 1 ? '' : 's'} received by email</strong> waiting to be checked{lateMail ? ` — ${lateMail} waiting more than 1 working day` : ''}. Open →</Link>}
     {body}</div>;
 }
